@@ -1,5 +1,14 @@
 import { useState } from 'react';
-import { ArrowRight, CheckCircle2, FileText, Loader2, Plus, Sparkles, Wand2 } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Plus,
+  Sparkles,
+  Wand2,
+} from 'lucide-react';
 import { generateCardsBatchWithGemini, generateSingleCardWithGemini } from '../lib/gemini';
 import { getAiLoadingQuip } from '../lib/humor';
 import { createUuid } from '../lib/storage';
@@ -32,6 +41,8 @@ export function AddWordsTab({
   const [batchDeck, setBatchDeck] = useState('Asosiy');
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 });
+  const [streamedLabels, setStreamedLabels] = useState<string[]>([]);
+  const [batchError, setBatchError] = useState<string | null>(null);
   const [loadingQuip, setLoadingQuip] = useState('');
 
   // Single word + AI state
@@ -100,6 +111,8 @@ export function AddWordsTab({
     }
 
     setLastAddedCount(0);
+    setBatchError(null);
+    setStreamedLabels([]);
     setIsBatchRunning(true);
     setBatchProgress({ done: 0, total: words.length });
     setLoadingQuip(settings.humorEnabled ? getAiLoadingQuip() : '');
@@ -111,20 +124,24 @@ export function AddWordsTab({
         if (settings.humorEnabled) {
           setLoadingQuip(getAiLoadingQuip());
         }
-        const generated = await generateCardsBatchWithGemini(
+        await generateCardsBatchWithGemini(
           chunk,
           settings.geminiApiKey,
-          settings.geminiModel
+          settings.geminiModel,
+          (streamedItem) => {
+            const card = makeCard(streamedItem, batchDeck);
+            onAddCards([card]);
+            totalSaved += 1;
+            setBatchProgress((prev) => ({
+              done: Math.min(prev.total, totalSaved),
+              total: prev.total,
+            }));
+            setStreamedLabels((prev) => [
+              ...prev.slice(-5),
+              `${card.kanji} — ${card.meaning}`,
+            ]);
+          }
         );
-        const cardsToAdd = generated.map((item) => makeCard(item, batchDeck));
-        if (cardsToAdd.length > 0) {
-          onAddCards(cardsToAdd);
-          totalSaved += cardsToAdd.length;
-        }
-        setBatchProgress({
-          done: Math.min(words.length, i + chunk.length),
-          total: words.length,
-        });
       }
 
       setLastAddedCount(totalSaved);
@@ -132,6 +149,10 @@ export function AddWordsTab({
       setBatchInput('');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Xatolik yuz berdi.';
+      setBatchError(msg);
+      if (totalSaved > 0) {
+        setLastAddedCount(totalSaved);
+      }
       onNotify('error', msg);
     } finally {
       setIsBatchRunning(false);
@@ -339,24 +360,54 @@ export function AddWordsTab({
           </div>
 
           {isBatchRunning && (
-            <div className="space-y-2 p-3.5 rounded-2xl bg-rose-500/8 border border-rose-500/20">
+            <div className="space-y-2.5 p-3.5 rounded-2xl bg-rose-500/8 border border-rose-500/20">
               <div className="flex items-center justify-between text-xs font-semibold">
                 <span>
                   Yaratilmoqda: {batchProgress.done} / {batchProgress.total}
                 </span>
-                <span>{batchProgress.done === 0 ? 'AI tayyorlamoqda...' : `${progressPct}%`}</span>
+                <span>
+                  {batchProgress.done === 0 ? 'Gemini ulanmoqda...' : `${progressPct}%`}
+                </span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                 <div
                   className={`h-full bg-gradient-to-r from-rose-500 to-orange-500 transition-all duration-300 ${
                     batchProgress.done === 0 ? 'animate-pulse' : ''
                   }`}
-                  style={{ width: `${Math.max(12, progressPct)}%` }}
+                  style={{ width: `${Math.max(8, progressPct)}%` }}
                 />
               </div>
+              {streamedLabels.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {streamedLabels.map((lbl, idx) => (
+                    <span
+                      key={idx}
+                      className="font-jp px-2 py-0.5 rounded-lg bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 text-[11px] font-medium"
+                    >
+                      ✓ {lbl}
+                    </span>
+                  ))}
+                </div>
+              )}
               {loadingQuip && (
                 <p className="text-xs text-rose-600 dark:text-rose-300">{loadingQuip}</p>
               )}
+            </div>
+          )}
+
+          {batchError && !isBatchRunning && (
+            <div className="animate-pop-in p-3.5 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-2.5 text-xs sm:text-sm text-rose-600 dark:text-rose-300">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-semibold">{batchError}</p>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="underline font-bold text-xs"
+                >
+                  ⚙️ Sozlamalarni tekshirish
+                </button>
+              </div>
             </div>
           )}
 
