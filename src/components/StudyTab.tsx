@@ -3,10 +3,12 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Gauge,
   Lightbulb,
   Link2,
   RotateCcw,
   Sparkles,
+  Target,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -18,6 +20,7 @@ import { EmptyState } from './EmptyState';
 interface StudyTabProps {
   cards: Card[];
   settings: UserSettings;
+  todayReviews: number;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onReviewCard: (cardId: string, rating: ReviewRating) => void;
   onSpeak: (text: string) => Promise<void>;
@@ -38,34 +41,35 @@ const RATING_CONFIG: {
     label: 'Qayta',
     keyHint: '1',
     colorClass:
-      'bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-500/30',
+      'bg-[#c5584e]/10 hover:bg-[#c5584e]/18 text-[#b5483e] dark:text-[#e58a81] border-[#c5584e]/30',
   },
   {
     rating: 2,
     label: 'Qiyin',
     keyHint: '2',
     colorClass:
-      'bg-amber-500/12 hover:bg-amber-500/20 text-amber-600 dark:text-amber-400 border-amber-500/30',
+      'bg-[#d4943a]/12 hover:bg-[#d4943a]/20 text-[#a9701e] dark:text-[#e3af60] border-[#d4943a]/30',
   },
   {
     rating: 3,
     label: 'Yaxshi',
     keyHint: '3',
     colorClass:
-      'bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/30',
+      'bg-[#3b9b6d]/12 hover:bg-[#3b9b6d]/20 text-[#2b7d56] dark:text-[#68c798] border-[#3b9b6d]/30',
   },
   {
     rating: 4,
     label: 'Oson',
     keyHint: '4',
     colorClass:
-      'bg-sky-500/12 hover:bg-sky-500/20 text-sky-600 dark:text-sky-400 border-sky-500/30',
+      'bg-[#5a6ad4]/12 hover:bg-[#5a6ad4]/20 text-[#4655b8] dark:text-[#8d9af0] border-[#5a6ad4]/30',
   },
 ];
 
 export function StudyTab({
   cards,
   settings,
+  todayReviews,
   onUpdateSettings,
   onReviewCard,
   onSpeak,
@@ -85,9 +89,9 @@ export function StudyTab({
   const [quip, setQuip] = useState<string>('');
   const [showConfetti, setShowConfetti] = useState(false);
 
-  // Touch gesture state
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [dragOffsetX, setDragOffsetX] = useState(0);
+  const prevDeckContextRef = useRef<string>('');
 
   const decks = useMemo(() => {
     const unique = Array.from(new Set(cards.map((c) => c.deck || 'Umumiy'))).sort();
@@ -109,8 +113,19 @@ export function StudyTab({
     return { total, due, learning, mastered, masteredPct };
   }, [deckCards]);
 
-  // Rebuild queue when deck or mode changes, or when new due cards appear while queue is empty
+  // Rebuild queue only when deck/mode changes or when queue is empty and new due cards appear
   useEffect(() => {
+    const contextKey = `${selectedDeck}|${freePracticeMode}`;
+    const contextChanged = prevDeckContextRef.current !== contextKey;
+    prevDeckContextRef.current = contextKey;
+
+    if (!contextChanged && sessionQueue.length > 0) {
+      return;
+    }
+    if (!contextChanged && showConfetti) {
+      return;
+    }
+
     const now = Date.now();
     const targetCards = freePracticeMode
       ? deckCards
@@ -122,9 +137,8 @@ export function StudyTab({
     setSessionCompleted(0);
     setIsFlipped(false);
     setShowConfetti(false);
-  }, [selectedDeck, freePracticeMode, deckCards.length]);
+  }, [selectedDeck, freePracticeMode, deckCards, sessionQueue.length, showConfetti]);
 
-  // Filter out deleted cards from active sessionQueue
   const activeQueue = useMemo(() => {
     const map = new Map(deckCards.map((c) => [c.id, c]));
     return sessionQueue.filter((id) => map.has(id));
@@ -147,18 +161,16 @@ export function StudyTab({
     [onSpeak]
   );
 
-  // Auto-play audio when card changes and autoPlay is enabled
   useEffect(() => {
     if (currentCard && settings.autoPlay) {
       void playCurrentAudio(currentCard);
     }
-  }, [currentCard?.id, settings.autoPlay]);
+  }, [currentCard?.id, settings.autoPlay, playCurrentAudio]);
 
   const handleRate = useCallback(
     (rating: ReviewRating) => {
       if (!currentCard || swipeAnim) return;
 
-      // Subtle haptic feedback on mobile devices
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
         navigator.vibrate(rating === 1 ? [18, 30, 18] : 15);
       }
@@ -174,7 +186,6 @@ export function StudyTab({
 
         setSessionQueue((prev) => {
           const rest = prev.slice(1);
-          // "1 — Qayta": re-insert after 2 cards inside the same session
           if (rating === 1) {
             const insertAt = Math.min(2, rest.length);
             const next = [...rest];
@@ -196,7 +207,6 @@ export function StudyTab({
     [currentCard, swipeAnim, settings.humorEnabled, onReviewCard]
   );
 
-  // Keyboard shortcuts: Space (flip), 1-4 (rate), A (audio)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -226,7 +236,6 @@ export function StudyTab({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [currentCard, isFlipped, handleRate, playCurrentAudio]);
 
-  // Empty dictionary state -> redirect directly to "+ So'z qo'shish"
   if (cards.length === 0) {
     return (
       <EmptyState
@@ -246,44 +255,70 @@ export function StudyTab({
       }))
     : [];
 
+  const dailyGoal = Math.max(1, settings.dailyGoal || 20);
+  const dailyPct = Math.min(100, Math.round((todayReviews / dailyGoal) * 100));
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {/* Compact Stats Bar */}
       <div className="grid grid-cols-4 gap-2">
-        <div className="p-2.5 sm:p-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800/90 text-center">
-          <div className="text-lg sm:text-xl font-extrabold text-rose-500">{stats.due}</div>
-          <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
+        <div className="p-2.5 sm:p-3 rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-center">
+          <div className="text-lg sm:text-xl font-extrabold text-[#c5584e] dark:text-[#e28279]">
+            {stats.due}
+          </div>
+          <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#959ca8] font-medium truncate">
             Navbatda
           </div>
         </div>
-        <div className="p-2.5 sm:p-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800/90 text-center">
-          <div className="text-lg sm:text-xl font-extrabold text-amber-500">{stats.learning}</div>
-          <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
+        <div className="p-2.5 sm:p-3 rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-center">
+          <div className="text-lg sm:text-xl font-extrabold text-[#b87b24] dark:text-[#e3af60]">
+            {stats.learning}
+          </div>
+          <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#959ca8] font-medium truncate">
             O‘rganilmoqda
           </div>
         </div>
-        <div className="p-2.5 sm:p-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800/90 text-center">
-          <div className="text-lg sm:text-xl font-extrabold text-emerald-500">
+        <div className="p-2.5 sm:p-3 rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-center">
+          <div className="text-lg sm:text-xl font-extrabold text-[#2f855a] dark:text-[#68c798]">
             {stats.mastered}
           </div>
-          <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
+          <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#959ca8] font-medium truncate">
             Yodlangan
           </div>
         </div>
-        <div className="p-2.5 sm:p-3 rounded-2xl bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800/90 text-center">
-          <div className="text-lg sm:text-xl font-extrabold text-slate-800 dark:text-slate-100">
+        <div className="p-2.5 sm:p-3 rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-center">
+          <div className="text-lg sm:text-xl font-extrabold">
             {stats.total}
-            <span className="text-[11px] font-semibold text-emerald-500 ml-0.5">
+            <span className="text-[11px] font-semibold text-[#2f855a] dark:text-[#68c798] ml-0.5">
               ({stats.masteredPct}%)
             </span>
           </div>
-          <div className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
+          <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#959ca8] font-medium truncate">
             Jami so‘zlar
           </div>
         </div>
       </div>
 
-      {/* Controls Row: Deck Filter + Kana + Auto Audio */}
+      {/* Daily Goal Compact Strip */}
+      <div className="px-3.5 py-2.5 rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] flex items-center gap-3">
+        <Target className="w-4 h-4 text-[#2f855a] dark:text-[#68c798] shrink-0" />
+        <div className="flex-1 min-w-0 space-y-1">
+          <div className="flex items-center justify-between text-[11px] font-semibold">
+            <span className="text-[#5a5e67] dark:text-[#a8aeb8]">Kunlik maqsad</span>
+            <span className="text-[#2f855a] dark:text-[#68c798]">
+              {todayReviews} / {dailyGoal} ({dailyPct}%)
+            </span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[#e6e0d4] dark:bg-[#262c38] overflow-hidden">
+            <div
+              className="h-full bg-[#3b9b6d] dark:bg-[#5cc490] transition-all duration-300"
+              style={{ width: `${dailyPct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Controls Row: Deck Filter + Kana + Speed + Auto Audio */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 max-w-full">
           {decks.map((deck) => (
@@ -295,8 +330,8 @@ export function StudyTab({
               }}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-all ${
                 selectedDeck === deck
-                  ? 'bg-rose-500 text-white shadow-sm shadow-rose-500/25'
-                  : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:border-rose-500/40'
+                  ? 'bg-[#c5584e] text-[#faf8f3] shadow-sm'
+                  : 'bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-[#5a5e67] dark:text-[#a8aeb8] hover:border-[#c5584e]/40'
               }`}
             >
               {deck}
@@ -304,28 +339,51 @@ export function StudyTab({
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 ml-auto">
+        <div className="flex items-center gap-1.5 ml-auto flex-wrap">
           <button
             onClick={() => onUpdateSettings({ showReading: !settings.showReading })}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
               settings.showReading
-                ? 'bg-indigo-500/10 border-indigo-500/30 text-indigo-600 dark:text-indigo-300'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+                ? 'bg-[#5a6ad4]/12 border-[#5a6ad4]/30 text-[#4655b8] dark:text-[#98a4f2]'
+                : 'bg-[#faf8f3] dark:bg-[#1a1e26] border-[#e4ded2] dark:border-[#262c38] text-[#6c707a] dark:text-[#959ca8]'
             }`}
           >
-            {settings.showReading ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+            {settings.showReading ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
             <span>かな: {settings.showReading ? 'Ko‘rinadi' : 'Yashirin'}</span>
           </button>
 
           <button
-            onClick={() => onUpdateSettings({ autoPlay: !settings.autoPlay })}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-              settings.autoPlay
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400'
+            onClick={() =>
+              onUpdateSettings({ ttsSpeed: settings.ttsSpeed === 1 ? 0.85 : 1 })
+            }
+            title="Ovoz tezligi"
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+              settings.ttsSpeed === 0.85
+                ? 'bg-[#d4943a]/12 border-[#d4943a]/30 text-[#a9701e] dark:text-[#e3af60]'
+                : 'bg-[#faf8f3] dark:bg-[#1a1e26] border-[#e4ded2] dark:border-[#262c38] text-[#6c707a] dark:text-[#959ca8]'
             }`}
           >
-            {settings.autoPlay ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            <Gauge className="w-3.5 h-3.5" />
+            <span>{settings.ttsSpeed === 0.85 ? '0.85x' : '1.0x'}</span>
+          </button>
+
+          <button
+            onClick={() => onUpdateSettings({ autoPlay: !settings.autoPlay })}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+              settings.autoPlay
+                ? 'bg-[#3b9b6d]/12 border-[#3b9b6d]/30 text-[#2b7d56] dark:text-[#68c798]'
+                : 'bg-[#faf8f3] dark:bg-[#1a1e26] border-[#e4ded2] dark:border-[#262c38] text-[#6c707a] dark:text-[#959ca8]'
+            }`}
+          >
+            {settings.autoPlay ? (
+              <Volume2 className="w-3.5 h-3.5" />
+            ) : (
+              <VolumeX className="w-3.5 h-3.5" />
+            )}
             <span>Avto-ovoz</span>
           </button>
         </div>
@@ -333,30 +391,31 @@ export function StudyTab({
 
       {/* Casual Humor Quip Pill */}
       {settings.humorEnabled && quip && currentCard && (
-        <div className="animate-pop-in px-3.5 py-2 rounded-2xl bg-indigo-500/8 dark:bg-indigo-500/12 border border-indigo-500/20 text-xs sm:text-sm text-indigo-700 dark:text-indigo-200 flex items-center gap-2">
-          <Sparkles className="w-4 h-4 shrink-0 text-indigo-500" />
+        <div className="animate-pop-in px-3.5 py-2 rounded-2xl bg-[#5a6ad4]/10 border border-[#5a6ad4]/25 text-xs sm:text-sm text-[#3f4ca8] dark:text-[#b2bcf5] flex items-center gap-2">
+          <Sparkles className="w-4 h-4 shrink-0 text-[#5a6ad4] dark:text-[#8d9af0]" />
           <span>{quip}</span>
         </div>
       )}
 
       {/* Active Flashcard OR Session Complete */}
       {currentCard ? (
-        <div className="space-y-4">
-          {/* Progress indicator */}
+        <div className="space-y-3.5">
+          {/* Session Progress */}
           <div className="space-y-1.5 px-1">
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between text-xs text-[#6c707a] dark:text-[#959ca8]">
               <span>
                 {freePracticeMode ? 'Erkin mashq' : 'Mashq progressi'}:{' '}
-                <strong className="text-slate-800 dark:text-slate-200">
-                  {sessionCompleted} / {Math.max(sessionTotal, sessionCompleted + activeQueue.length)}
+                <strong className="text-[#22252c] dark:text-[#e6e4dd]">
+                  {sessionCompleted} /{' '}
+                  {Math.max(sessionTotal, sessionCompleted + activeQueue.length)}
                 </strong>{' '}
                 ({activeQueue.length} ta qoldi)
               </span>
               <span className="hidden sm:inline">Space — ochish • 1–4 — baho • A — ovoz</span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-[#e6e0d4] dark:bg-[#262c38] overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-rose-500 to-emerald-500 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-[#c5584e] to-[#3b9b6d] transition-all duration-300"
                 style={{
                   width: `${
                     sessionTotal > 0
@@ -375,7 +434,7 @@ export function StudyTab({
             </div>
           </div>
 
-          {/* 3D Flip Card */}
+          {/* 3D Flip Card — CSS Grid stacked so back expands gracefully without cramped scrolling */}
           <div
             className={`perspective-1200 select-none ${
               swipeAnim === 'left'
@@ -385,7 +444,9 @@ export function StudyTab({
                 : ''
             }`}
             style={{
-              transform: dragOffsetX ? `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.03}deg)` : undefined,
+              transform: dragOffsetX
+                ? `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.025}deg)`
+                : undefined,
               transition: dragOffsetX ? 'none' : 'transform 0.2s ease',
             }}
             onTouchStart={(e) => {
@@ -398,7 +459,7 @@ export function StudyTab({
               if (!touchStartRef.current || !isFlipped) return;
               const dx = e.touches[0].clientX - touchStartRef.current.x;
               const dy = e.touches[0].clientY - touchStartRef.current.y;
-              if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 12) {
+              if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 14) {
                 setDragOffsetX(Math.max(-110, Math.min(110, dx)));
               }
             }}
@@ -417,14 +478,14 @@ export function StudyTab({
                   setIsFlipped((f) => !f);
                 }
               }}
-              className={`relative w-full min-h-[340px] sm:min-h-[380px] preserve-3d transition-transform duration-500 cursor-pointer ${
+              className={`grid grid-cols-1 w-full preserve-3d transition-transform duration-500 cursor-pointer ${
                 isFlipped ? 'rotate-y-180' : ''
               }`}
             >
               {/* FRONT FACE */}
-              <div className="backface-hidden absolute inset-0 rounded-3xl bg-white dark:bg-gradient-to-b dark:from-slate-900 dark:to-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xl p-5 sm:p-7 flex flex-col justify-between">
+              <div className="[grid-area:1/1] backface-hidden min-h-[330px] sm:min-h-[370px] rounded-3xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#282e3b] shadow-lg p-5 sm:p-7 flex flex-col justify-between">
                 <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#efeae0] dark:bg-[#242934] text-[#5a5e67] dark:text-[#a8aeb8]">
                     {currentCard.deck || 'Umumiy'}
                   </span>
 
@@ -436,8 +497,8 @@ export function StudyTab({
                     }}
                     className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 ${
                       isSpeaking
-                        ? 'bg-rose-500 text-white shadow-md shadow-rose-500/30'
-                        : 'bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400'
+                        ? 'bg-[#c5584e] text-[#faf8f3] shadow-sm'
+                        : 'bg-[#c5584e]/12 hover:bg-[#c5584e]/20 text-[#b5483e] dark:text-[#e58a81]'
                     }`}
                   >
                     <Volume2 className={`w-4 h-4 ${isSpeaking ? 'animate-pulse' : ''}`} />
@@ -446,36 +507,36 @@ export function StudyTab({
                 </div>
 
                 <div className="my-auto text-center py-6">
-                  <div className="font-jp font-black text-5xl sm:text-7xl tracking-tight text-slate-900 dark:text-white leading-tight break-words">
+                  <div className="font-jp font-black text-5xl sm:text-7xl tracking-tight leading-tight break-words">
                     {currentCard.kanji}
                   </div>
                   {settings.showReading && currentCard.reading && (
-                    <div className="font-jp text-xl sm:text-2xl font-medium text-rose-500 dark:text-rose-400 mt-4">
+                    <div className="font-jp text-xl sm:text-2xl font-medium text-[#c5584e] dark:text-[#e28279] mt-4">
                       {currentCard.reading}
                     </div>
                   )}
                 </div>
 
-                <div className="text-center text-xs text-slate-400 dark:text-slate-500">
+                <div className="text-center text-xs text-[#8b8f98] dark:text-[#6f7684]">
                   Ma’nosini ko‘rish uchun kartani bosing
                 </div>
               </div>
 
               {/* BACK FACE */}
-              <div className="backface-hidden rotate-y-180 absolute inset-0 rounded-3xl bg-white dark:bg-gradient-to-b dark:from-slate-900 dark:to-[#0f1628] border border-rose-500/30 dark:border-rose-500/25 shadow-xl p-5 sm:p-6 flex flex-col overflow-y-auto">
-                <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-200/80 dark:border-slate-800">
+              <div className="[grid-area:1/1] backface-hidden rotate-y-180 min-h-[330px] sm:min-h-[370px] rounded-3xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#c5584e]/35 dark:border-[#d4685e]/30 shadow-lg p-5 sm:p-6 flex flex-col">
+                <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#e4ded2] dark:border-[#262c38]">
                   <div>
                     <div className="flex items-baseline gap-2.5 flex-wrap">
-                      <span className="font-jp font-black text-2xl sm:text-3xl text-slate-900 dark:text-white">
+                      <span className="font-jp font-black text-2xl sm:text-3xl">
                         {currentCard.kanji}
                       </span>
                       {currentCard.reading && (
-                        <span className="font-jp text-base sm:text-lg font-semibold text-rose-500 dark:text-rose-400">
+                        <span className="font-jp text-base sm:text-lg font-semibold text-[#c5584e] dark:text-[#e28279]">
                           {currentCard.reading}
                         </span>
                       )}
                     </div>
-                    <div className="text-lg sm:text-xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
+                    <div className="text-lg sm:text-xl font-extrabold text-[#2f855a] dark:text-[#68c798] mt-1">
                       {currentCard.meaning}
                     </div>
                   </div>
@@ -486,7 +547,7 @@ export function StudyTab({
                       e.stopPropagation();
                       void playCurrentAudio(currentCard);
                     }}
-                    className="shrink-0 w-10 h-10 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 flex items-center justify-center active:scale-95"
+                    className="shrink-0 w-10 h-10 rounded-xl bg-[#c5584e]/12 hover:bg-[#c5584e]/20 text-[#b5483e] dark:text-[#e58a81] flex items-center justify-center active:scale-95"
                     aria-label="Talaffuzni eshitish"
                   >
                     <Volume2 className={`w-5 h-5 ${isSpeaking ? 'animate-pulse' : ''}`} />
@@ -495,23 +556,23 @@ export function StudyTab({
 
                 <div className="space-y-3 pt-3.5 text-sm flex-1">
                   {currentCard.mnemonic && (
-                    <div className="p-3 rounded-2xl bg-amber-500/8 dark:bg-amber-500/10 border border-amber-500/20">
-                      <div className="text-xs font-bold text-amber-700 dark:text-amber-300 mb-1">
+                    <div className="p-3.5 rounded-2xl bg-[#d4943a]/10 border border-[#d4943a]/25">
+                      <div className="text-xs font-bold text-[#9c671a] dark:text-[#e3af60] mb-1">
                         🧠 Kanji hikoyasi (Mnemonika)
                       </div>
-                      <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                      <p className="leading-relaxed text-[#2d3139] dark:text-[#dedcd5]">
                         {currentCard.mnemonic}
                       </p>
                     </div>
                   )}
 
                   {currentCard.note && (
-                    <div className="p-3 rounded-2xl bg-sky-500/8 dark:bg-sky-500/10 border border-sky-500/20">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-sky-700 dark:text-sky-300 mb-1">
+                    <div className="p-3.5 rounded-2xl bg-[#5a6ad4]/10 border border-[#5a6ad4]/25">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#4250a8] dark:text-[#98a4f2] mb-1">
                         <Lightbulb className="w-3.5 h-3.5" />
                         Farqi / Izoh
                       </div>
-                      <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                      <p className="leading-relaxed text-[#2d3139] dark:text-[#dedcd5]">
                         {currentCard.note}
                       </p>
                     </div>
@@ -519,9 +580,9 @@ export function StudyTab({
 
                   {currentCard.compounds.length > 0 && (
                     <div>
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-slate-500 dark:text-slate-400 mb-1.5">
+                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#6c707a] dark:text-[#959ca8] mb-1.5">
                         <Link2 className="w-3.5 h-3.5" />
-                        Qo‘shma so‘zlar (Jukugo)
+                        Qo‘shma so‘zlar (Jukugo) — bosib eshiting
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {currentCard.compounds.map((comp, idx) => (
@@ -532,7 +593,7 @@ export function StudyTab({
                               const jpPart = comp.split('(')[0].trim();
                               if (jpPart) void onSpeak(jpPart);
                             }}
-                            className="font-jp px-2.5 py-1 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-rose-500/40"
+                            className="font-jp px-2.5 py-1 rounded-xl text-xs font-medium bg-[#efeae0] dark:bg-[#242934] border border-[#e0d9cb] dark:border-[#303746] hover:border-[#c5584e]/50 transition-colors"
                           >
                             {comp}
                           </span>
@@ -549,7 +610,7 @@ export function StudyTab({
           {!isFlipped ? (
             <button
               onClick={() => setIsFlipped(true)}
-              className="w-full py-4 rounded-2xl bg-gradient-to-r from-rose-500 to-orange-500 hover:from-rose-600 hover:to-orange-600 text-white font-bold text-base shadow-lg shadow-rose-500/20 active:scale-[0.98] transition-all"
+              className="w-full py-4 rounded-2xl bg-[#c5584e] hover:bg-[#b54c42] text-[#faf8f3] font-bold text-base shadow-md active:scale-[0.98] transition-all"
             >
               Javobni ko‘rish
             </button>
@@ -573,10 +634,10 @@ export function StudyTab({
         </div>
       ) : (
         /* Daily Study Complete View */
-        <div className="relative overflow-hidden animate-pop-in rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-7 sm:p-10 text-center shadow-xl">
+        <div className="relative overflow-hidden animate-pop-in rounded-3xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#282e3b] p-7 sm:p-10 text-center shadow-lg">
           {showConfetti && (
             <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-around overflow-hidden h-44">
-              {['🌸', '✨', '🎌', '🔥', '🍵', '⭐', '⚡'].map((emoji, i) => (
+              {['🌸', '✨', '🎌', '🍵', '⭐', '⚡', '🌿'].map((emoji, i) => (
                 <span
                   key={i}
                   style={{ animationDelay: `${i * 0.1}s` }}
@@ -588,14 +649,14 @@ export function StudyTab({
             </div>
           )}
 
-          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
+          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-[#3b9b6d]/15 text-[#2f855a] dark:text-[#68c798] flex items-center justify-center">
             <CheckCircle2 className="w-9 h-9" />
           </div>
 
           <h3 className="text-xl sm:text-2xl font-extrabold mb-2">
             Bugungi mashq tugadi! 🎉
           </h3>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-6">
+          <p className="text-sm text-[#5a5e67] dark:text-[#9ca3af] max-w-md mx-auto mb-6">
             {settings.humorEnabled
               ? getSessionCompleteQuip()
               : 'Hozircha navbatdagi barcha kartalarni takrorlab bo‘ldingiz.'}
@@ -612,7 +673,7 @@ export function StudyTab({
                 setIsFlipped(false);
                 setShowConfetti(false);
               }}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-gradient-to-r from-indigo-500 to-violet-500 hover:from-indigo-600 hover:to-violet-600 text-white font-bold text-sm shadow-lg shadow-indigo-500/20 active:scale-95 transition-all"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#5a6ad4] hover:bg-[#4b5bc4] text-[#faf8f3] font-bold text-sm shadow-md active:scale-95 transition-all"
             >
               <RotateCcw className="w-4 h-4" />
               Barcha so‘zlarni hozir erkin mashq qilish
@@ -620,7 +681,7 @@ export function StudyTab({
 
             <button
               onClick={onGoAdd}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-semibold text-sm active:scale-95 transition-all"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-[#efeae0] dark:bg-[#242934] hover:bg-[#e5dfd2] dark:hover:bg-[#2c3340] font-semibold text-sm active:scale-95 transition-all"
             >
               + Yangi so‘z qo‘shish
             </button>

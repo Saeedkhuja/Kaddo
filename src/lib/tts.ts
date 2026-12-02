@@ -153,11 +153,12 @@ function pcm16ToWavBlob(pcmBytes: Uint8Array, sampleRate = 24000): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-async function playWavBlob(blob: Blob): Promise<void> {
+async function playWavBlob(blob: Blob, speed = 1): Promise<void> {
   stopCurrentPlayback();
   const url = URL.createObjectURL(blob);
   activeAudioUrl = url;
   const audio = new Audio(url);
+  audio.playbackRate = speed;
   activeAudio = audio;
 
   return new Promise((resolve, reject) => {
@@ -177,7 +178,13 @@ async function playWavBlob(blob: Blob): Promise<void> {
       }
       reject(new Error('Audio ijro etilmadi'));
     };
-    audio.play().catch(reject);
+    audio.play().catch((err) => {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        resolve();
+      } else {
+        reject(err);
+      }
+    });
   });
 }
 
@@ -286,7 +293,11 @@ export function pickBestMaleDeviceVoice(preferredName?: string): {
   };
 }
 
-function speakWithWebSpeech(text: string, preferredVoiceName?: string): Promise<void> {
+function speakWithWebSpeech(
+  text: string,
+  preferredVoiceName?: string,
+  speed = 1
+): Promise<void> {
   return new Promise((resolve, reject) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       reject(new Error('Brauzer ovozli talaffuzni qo‘llab-quvvatlamaydi'));
@@ -303,7 +314,7 @@ function speakWithWebSpeech(text: string, preferredVoiceName?: string): Promise<
     }
     // Lower pitch slightly if device only ships a higher-pitched voice so it sounds calm and natural
     utterance.pitch = isExplicitlyMale ? 0.96 : 0.85;
-    utterance.rate = 0.94;
+    utterance.rate = 0.94 * speed;
 
     utterance.onend = () => resolve();
     utterance.onerror = () => resolve();
@@ -317,6 +328,7 @@ export interface SpeakOptions {
   ttsMode: TtsMode;
   geminiVoice: GeminiMaleVoice;
   deviceVoice?: string;
+  speed?: number;
 }
 
 export interface SpeakResult {
@@ -329,6 +341,7 @@ export async function speakJapanese({
   ttsMode,
   geminiVoice,
   deviceVoice,
+  speed = 1,
 }: SpeakOptions): Promise<SpeakResult> {
   const cleanText = text.trim();
   if (!cleanText) return { engine: 'webspeech' };
@@ -341,21 +354,21 @@ export async function speakJapanese({
     try {
       const cached = await getCachedWav(cacheKey);
       if (cached) {
-        await playWavBlob(cached);
+        await playWavBlob(cached, speed);
         return { engine: 'gemini-cache' };
       }
 
       const wavBlob = await fetchGeminiMaleTts(cleanText, apiKey, geminiVoice);
       await setCachedWav(cacheKey, wavBlob);
-      await playWavBlob(wavBlob);
+      await playWavBlob(wavBlob, speed);
       return { engine: 'gemini-live' };
     } catch {
       // Fall back gracefully to male-tuned Web Speech API
-      await speakWithWebSpeech(cleanText, deviceVoice);
+      await speakWithWebSpeech(cleanText, deviceVoice, speed);
       return { engine: 'webspeech' };
     }
   }
 
-  await speakWithWebSpeech(cleanText, deviceVoice);
+  await speakWithWebSpeech(cleanText, deviceVoice, speed);
   return { engine: 'webspeech' };
 }

@@ -14,8 +14,9 @@
     overscroll-behavior-y: contain;
   }
 
+  /* Warm Washi Paper Light & Soft Sumi Ink Dark — zero eye strain for long study */
   body {
-    @apply bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100 transition-colors duration-200;
+    @apply bg-[#f4f0e8] text-[#22252c] dark:bg-[#12151b] dark:text-[#e6e4dd] transition-colors duration-300;
   }
 }
 
@@ -47,14 +48,14 @@
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-6px);
+    transform: translateY(-5px);
   }
 }
 
 @keyframes popIn {
   0% {
     opacity: 0;
-    transform: scale(0.92) translateY(8px);
+    transform: scale(0.95) translateY(6px);
   }
   100% {
     opacity: 1;
@@ -69,7 +70,7 @@
   }
   100% {
     opacity: 0;
-    transform: translateX(-80px) rotate(-5deg);
+    transform: translateX(-75px) rotate(-4deg);
   }
 }
 
@@ -80,7 +81,7 @@
   }
   100% {
     opacity: 0;
-    transform: translateX(80px) rotate(5deg);
+    transform: translateX(75px) rotate(4deg);
   }
 }
 
@@ -90,34 +91,25 @@
     opacity: 1;
   }
   100% {
-    transform: translateY(160px) rotate(360deg);
+    transform: translateY(150px) rotate(360deg);
     opacity: 0;
   }
 }
 
-@keyframes soundWave {
-  0%, 100% {
-    transform: scaleY(0.4);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
 .animate-float-slow {
-  animation: floatSlow 3.4s ease-in-out infinite;
+  animation: floatSlow 3.8s ease-in-out infinite;
 }
 
 .animate-pop-in {
-  animation: popIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: popIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .animate-swipe-left {
-  animation: cardSwipeOutLeft 0.22s ease-in forwards;
+  animation: cardSwipeOutLeft 0.2s ease-in forwards;
 }
 
 .animate-swipe-right {
-  animation: cardSwipeOutRight 0.22s ease-in forwards;
+  animation: cardSwipeOutRight 0.2s ease-in forwards;
 }
 
 .animate-confetti {
@@ -126,11 +118,11 @@
 
 /* Safe area padding for iOS/Android bottom notch */
 .pb-safe {
-  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.65rem, env(safe-area-inset-bottom));
 }
 
 .pt-safe {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-top: max(0.4rem, env(safe-area-inset-top));
 }
 
 /* Clean custom scrollbar */
@@ -142,5 +134,5 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-slate-300/60 dark:bg-slate-700/60 rounded-full;
+  @apply bg-[#cfc7b8] dark:bg-[#2d3340] rounded-full;
 }

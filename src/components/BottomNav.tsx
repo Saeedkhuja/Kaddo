@@ -21,7 +21,7 @@ export function BottomNav({ activeTab, onChangeTab, dueCount, totalCount }: Bott
   ];
 
   return (
-    <nav className="fixed bottom-0 inset-x-0 z-30 pb-safe bg-white/90 dark:bg-[#0d1322]/92 backdrop-blur-xl border-t border-slate-200/80 dark:border-slate-800/80">
+    <nav className="fixed bottom-0 inset-x-0 z-30 pb-safe bg-[#faf8f3]/92 dark:bg-[#161a22]/92 backdrop-blur-xl border-t border-[#e4ded2] dark:border-[#242934]">
       <div className="max-w-3xl mx-auto px-2 h-16 grid grid-cols-3 gap-1 items-center">
         {tabs.map((tab) => {
           const Icon = tab.icon;
@@ -32,13 +32,13 @@ export function BottomNav({ activeTab, onChangeTab, dueCount, totalCount }: Bott
               onClick={() => onChangeTab(tab.id)}
               className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition-all active:scale-95 ${
                 isActive
-                  ? 'text-rose-500 dark:text-rose-400 font-semibold'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  ? 'text-[#c5584e] dark:text-[#e28279] font-semibold'
+                  : 'text-[#6c707a] dark:text-[#8b929e] hover:text-[#22252c] dark:hover:text-[#e6e4dd]'
               }`}
             >
               <div
                 className={`relative px-4 py-1 rounded-full transition-colors ${
-                  isActive ? 'bg-rose-500/12 dark:bg-rose-500/15' : ''
+                  isActive ? 'bg-[#d4685e]/14 dark:bg-[#d4685e]/18' : ''
                 }`}
               >
                 <Icon className="w-5 h-5" />
@@ -46,8 +46,8 @@ export function BottomNav({ activeTab, onChangeTab, dueCount, totalCount }: Bott
                   <span
                     className={`absolute -top-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
                       tab.id === 'study'
-                        ? 'bg-rose-500 text-white'
-                        : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                        ? 'bg-[#c5584e] text-[#faf8f3]'
+                        : 'bg-[#e6e0d4] dark:bg-[#2a303d] text-[#454a54] dark:text-[#d5d3cc]'
                     }`}
                   >
                     {tab.badge > 99 ? '99+' : tab.badge}

@@ -33,6 +33,13 @@ const BATCH_RESPONSE_SCHEMA = {
   items: CARD_SCHEMA,
 };
 
+export class CancelledError extends Error {
+  constructor() {
+    super('Jarayon foydalanuvchi tomonidan to‘xtatildi.');
+    this.name = 'CancelledError';
+  }
+}
+
 function mapGeminiError(status: number, bodyText: string): string {
   const lower = bodyText.toLowerCase();
   if (status === 400 && (lower.includes('api key') || lower.includes('api_key'))) {
@@ -42,7 +49,7 @@ function mapGeminiError(status: number, bodyText: string): string {
     return 'Gemini API kalitiga ruxsat berilmadi. Kalitni ⚙️ Sozlamalar da yangilang.';
   }
   if (status === 429) {
-    return 'Gemini bepul limiti to‘ldi (daqiqasiga ~10 ta so‘rov). «10 tadan (Tezkor)» rejimida yuboring yoki 1 daqiqa kuting.';
+    return 'Gemini bepul limiti vaqtincha to‘ldi (429). «Tezkor (12 tadan)» rejimiga o‘ting yoki 1 daqiqa kuting.';
   }
   if (status === 500 || status === 502 || status === 503 || status === 504) {
     return `Gemini serveri hozir vaqtincha band (${status}). Bir necha soniyadan so‘ng qayta urinib ko‘ring.`;
@@ -55,8 +62,22 @@ function mapGeminiError(status: number, bodyText: string): string {
 
 const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new CancelledError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new CancelledError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function normalizeCardItem(item: Record<string, unknown>): GeneratedCardData {
@@ -72,26 +93,28 @@ function normalizeCardItem(item: Record<string, unknown>): GeneratedCardData {
   };
 }
 
-function buildGenerationConfig(activeModel: GeminiModel) {
-  const thinkingConfig =
-    activeModel === 'gemini-3-flash-preview'
-      ? { thinkingLevel: 'minimal' }
-      : { thinkingBudget: 0 };
-
-  return {
+function buildGenerationConfig(activeModel: GeminiModel, includeThinkingConfig: boolean) {
+  const base: Record<string, unknown> = {
     temperature: 0.4,
     responseMimeType: 'application/json',
     responseSchema: BATCH_RESPONSE_SCHEMA,
-    thinkingConfig,
   };
+  if (includeThinkingConfig) {
+    base.thinkingConfig =
+      activeModel === 'gemini-3-flash-preview'
+        ? { thinkingLevel: 'minimal' }
+        : { thinkingBudget: 0 };
+  }
+  return base;
 }
 
 export async function generateCardsBatchWithGemini(
   words: string[],
   apiKey: string,
   model: GeminiModel,
-  onCardStreamed?: (card: GeneratedCardData) => void,
-  onRetryNotice?: (message: string) => void
+  onCardsReceived?: (cards: GeneratedCardData[]) => void,
+  onRetryNotice?: (message: string) => void,
+  externalSignal?: AbortSignal
 ): Promise<GeneratedCardData[]> {
   const key = apiKey.trim();
   if (!key) {
@@ -103,16 +126,23 @@ export async function generateCardsBatchWithGemini(
 
   const prompt = `Quyidagi yaponcha so‘z(lar) uchun o‘zbek tilida Anki kartalari yarat: ${words.join(', ')}`;
   let activeModel: GeminiModel = model;
+  let useThinkingConfig = true;
   const maxAttempts = 6;
-  const retryDelaysSec = [2, 5, 10, 15, 25];
+  const retryDelaysSec = [3, 6, 12, 20, 32];
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (externalSignal?.aborted) {
+      throw new CancelledError();
+    }
+
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       activeModel
     )}:generateContent?key=${encodeURIComponent(key)}`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 30000);
+    const timeoutId = setTimeout(() => controller.abort('timeout'), 45000);
+    const onExternalAbort = () => controller.abort('cancelled');
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
     let res: Response;
     try {
@@ -130,28 +160,46 @@ export async function generateCardsBatchWithGemini(
               parts: [{ text: prompt }],
             },
           ],
-          generationConfig: buildGenerationConfig(activeModel),
+          generationConfig: buildGenerationConfig(activeModel, useThinkingConfig),
         }),
       });
-      clearTimeout(timeoutId);
     } catch (err) {
       clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+
+      if (externalSignal?.aborted) {
+        throw new CancelledError();
+      }
       if (attempt < maxAttempts) {
         const waitSec = retryDelaysSec[attempt - 1] ?? 10;
         onRetryNotice?.(
           `Aloqa sekinlashdi, ${waitSec} soniyadan keyin qayta urinilmoqda (${attempt}/${maxAttempts - 1})...`
         );
-        await sleep(waitSec * 1000);
+        await sleep(waitSec * 1000, externalSignal);
         continue;
       }
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Gemini javobi 30 soniyada kelmadi. Internetni tekshirib qayta urining.');
+        throw new Error('Gemini javobi 45 soniyada kelmadi. Internetni tekshirib qayta urining.');
       }
       throw new Error('Tarmoq xatoligi: Internet aloqasini tekshiring.');
+    } finally {
+      clearTimeout(timeoutId);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
     }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
+
+      // Fallback if thinkingConfig is rejected by a model/endpoint variant
+      if (
+        res.status === 400 &&
+        useThinkingConfig &&
+        errText.toLowerCase().includes('thinking')
+      ) {
+        useThinkingConfig = false;
+        continue;
+      }
+
       if (RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts) {
         if (res.status === 503 && activeModel === 'gemini-3-flash-preview' && attempt >= 2) {
           activeModel = 'gemini-2.5-flash';
@@ -159,13 +207,13 @@ export async function generateCardsBatchWithGemini(
         const retryAfterHeader = Number(res.headers.get('Retry-After'));
         const waitSec =
           Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
-            ? Math.min(60, Math.ceil(retryAfterHeader))
-            : (retryDelaysSec[attempt - 1] ?? 10);
+            ? Math.min(62, Math.ceil(retryAfterHeader))
+            : (retryDelaysSec[attempt - 1] ?? 15);
 
         const reasonLabel =
           res.status === 429 ? 'Limit kutish (429)' : `Server band (${res.status})`;
         onRetryNotice?.(`${reasonLabel}: ${waitSec} soniyadan keyin avtomatik davom etadi...`);
-        await sleep(waitSec * 1000);
+        await sleep(waitSec * 1000, externalSignal);
         continue;
       }
       throw new Error(mapGeminiError(res.status, errText));
@@ -176,7 +224,7 @@ export async function generateCardsBatchWithGemini(
     if (!rawText || typeof rawText !== 'string') {
       if (attempt < maxAttempts) {
         onRetryNotice?.('Bo‘sh javob keldi, qayta urinilmoqda...');
-        await sleep(2000);
+        await sleep(2000, externalSignal);
         continue;
       }
       throw new Error('Gemini javobi bo‘sh keldi. Qaytadan urinib ko‘ring.');
@@ -188,7 +236,7 @@ export async function generateCardsBatchWithGemini(
     } catch {
       if (attempt < maxAttempts) {
         onRetryNotice?.('Format xatosi, qayta urinilmoqda...');
-        await sleep(2000);
+        await sleep(2000, externalSignal);
         continue;
       }
       throw new Error('Gemini JSON formatini o‘qib bo‘lmadi. Qayta urinib ko‘ring.');
@@ -202,9 +250,7 @@ export async function generateCardsBatchWithGemini(
       .map((item) => normalizeCardItem(item as Record<string, unknown>))
       .filter((c) => Boolean(c.kanji));
 
-    for (const card of cards) {
-      onCardStreamed?.(card);
-    }
+    onCardsReceived?.(cards);
     return cards;
   }
 

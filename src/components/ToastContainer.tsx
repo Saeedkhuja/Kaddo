@@ -14,12 +14,12 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
       {toasts.map((toast) => {
         const styles =
           toast.type === 'error'
-            ? 'bg-rose-950/95 border-rose-500/40 text-rose-100'
+            ? 'bg-[#361d1f]/95 border-[#c5584e]/45 text-[#fbe8e6]'
             : toast.type === 'success'
-            ? 'bg-emerald-950/95 border-emerald-500/40 text-emerald-100'
+            ? 'bg-[#1a3329]/95 border-[#3b9b6d]/45 text-[#e2f7ec]'
             : toast.type === 'humor'
-            ? 'bg-indigo-950/95 border-indigo-400/40 text-indigo-100'
-            : 'bg-slate-900/95 border-slate-700 text-slate-100';
+            ? 'bg-[#21253a]/95 border-[#6774d8]/45 text-[#e8ebfc]'
+            : 'bg-[#1f242e]/95 border-[#343b4a] text-[#e6e4dd]';
 
         const Icon =
           toast.type === 'error'
@@ -39,7 +39,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
             <p className="flex-1 leading-snug">{toast.message}</p>
             <button
               onClick={() => onDismiss(toast.id)}
-              className="opacity-60 hover:opacity-100 p-0.5"
+              className="opacity-65 hover:opacity-100 p-0.5"
               aria-label="Yopish"
             >
               <X className="w-3.5 h-3.5" />

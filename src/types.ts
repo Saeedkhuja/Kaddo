@@ -33,10 +33,12 @@ export interface UserSettings {
   ttsMode: TtsMode;
   ttsVoice: GeminiMaleVoice;
   ttsDeviceVoice: string;
+  ttsSpeed: 0.85 | 1;
   autoPlay: boolean;
   showReading: boolean;
   theme: 'dark' | 'light';
   humorEnabled: boolean;
+  dailyGoal: number;
   streakCount: number;
   lastStudyDate: string; // YYYY-MM-DD
   dailyReviews: number;

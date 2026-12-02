@@ -199,8 +199,11 @@ export async function upsertCloudCards(user: User, cards: Card[]): Promise<void>
   if (!client || cards.length === 0) return;
 
   const rows = cards.map((c) => toDbCard(c, user.id));
-  const { error } = await client.from('cards').upsert(rows, { onConflict: 'id' });
-  if (error) throw error;
+  for (let i = 0; i < rows.length; i += 100) {
+    const chunk = rows.slice(i, i + 100);
+    const { error } = await client.from('cards').upsert(chunk, { onConflict: 'id' });
+    if (error) throw error;
+  }
 }
 
 export async function deleteCloudCard(user: User, cardId: string): Promise<void> {

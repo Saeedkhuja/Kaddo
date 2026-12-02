@@ -41,12 +41,12 @@ export function EditCardModal({ card, onSave, onClose }: EditCardModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4">
-      <div className="animate-pop-in w-full sm:max-w-lg max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-t-3xl sm:rounded-3xl shadow-2xl">
-        <div className="sticky top-0 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <div className="animate-pop-in w-full sm:max-w-lg max-h-[92vh] overflow-y-auto bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#2a303d] rounded-t-3xl sm:rounded-3xl shadow-2xl">
+        <div className="sticky top-0 bg-[#faf8f3]/95 dark:bg-[#1a1e26]/95 backdrop-blur-md px-5 py-4 border-b border-[#e4ded2] dark:border-[#262c38] flex items-center justify-between">
           <h3 className="font-bold text-base">Kartani tahrirlash</h3>
           <button
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
+            className="w-8 h-8 rounded-full flex items-center justify-center bg-[#efeae0] dark:bg-[#242934] text-[#5a5e67] dark:text-[#a8aeb8]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -55,78 +55,78 @@ export function EditCardModal({ card, onSave, onClose }: EditCardModalProps) {
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
                 Kanji / So‘z *
               </label>
               <input
                 value={kanji}
                 onChange={(e) => setKanji(e.target.value)}
                 required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-jp text-lg font-bold focus:outline-none focus:ring-2 focus:ring-rose-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] font-jp text-lg font-bold focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
                 Hiragana o‘qilishi
               </label>
               <input
                 value={reading}
                 onChange={(e) => setReading(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-jp text-base focus:outline-none focus:ring-2 focus:ring-rose-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] font-jp text-base focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
                 O‘zbekcha ma’nosi *
               </label>
               <input
                 value={meaning}
                 onChange={(e) => setMeaning(e.target.value)}
                 required
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] text-sm focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+              <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
                 Bo‘lim (Deck)
               </label>
               <input
                 value={deck}
                 onChange={(e) => setDeck(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] text-sm focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
               🧠 Kanji hikoyasi (Mnemonika)
             </label>
             <textarea
               rows={3}
               value={mnemonic}
               onChange={(e) => setMnemonic(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] text-sm focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
               💡 Farqi / Izoh
             </label>
             <textarea
               rows={2}
               value={note}
               onChange={(e) => setNote(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] text-sm focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
               🔗 Qo‘shma so‘zlar (har birini yangi qatordan yozing)
             </label>
             <textarea
@@ -134,7 +134,7 @@ export function EditCardModal({ card, onSave, onClose }: EditCardModalProps) {
               value={compoundsText}
               onChange={(e) => setCompoundsText(e.target.value)}
               placeholder="登録書 (ro‘yxatga olish hujjati)"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-jp text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] font-jp text-sm focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
             />
           </div>
 
@@ -142,13 +142,13 @@ export function EditCardModal({ card, onSave, onClose }: EditCardModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold text-sm"
+              className="flex-1 py-3 rounded-xl bg-[#efeae0] dark:bg-[#242934] font-semibold text-sm"
             >
               Bekor qilish
             </button>
             <button
               type="submit"
-              className="flex-1 py-3 rounded-xl bg-rose-500 hover:bg-rose-600 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-lg shadow-rose-500/20"
+              className="flex-1 py-3 rounded-xl bg-[#c5584e] hover:bg-[#b54c42] text-[#faf8f3] font-semibold text-sm flex items-center justify-center gap-2 shadow-md"
             >
               <Save className="w-4 h-4" />
               Saqlash
