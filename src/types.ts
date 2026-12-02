@@ -23,7 +23,7 @@ export interface Card {
   updatedAt: string;
 }
 
-export type GeminiModel = 'gemini-2.5-flash' | 'gemini-3-flash-preview';
+export type GeminiModel = string;
 export type TtsMode = 'auto' | 'gemini' | 'webspeech';
 export type GeminiMaleVoice = 'Charon' | 'Orus' | 'Fenrir';
 

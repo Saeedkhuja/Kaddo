@@ -24,6 +24,7 @@ interface AddWordsTabProps {
   existingDecks: string[];
   settings: UserSettings;
   onAddCards: (newCards: Card[]) => void;
+  onModelResolved: (model: string) => void;
   onGoStudy: () => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
   onOpenSettings: () => void;
@@ -36,6 +37,7 @@ export function AddWordsTab({
   existingDecks,
   settings,
   onAddCards,
+  onModelResolved,
   onGoStudy,
   onNotify,
   onOpenSettings,
@@ -204,7 +206,11 @@ export function AddWordsTab({
           (retryMsg) => {
             setLoadingQuip(retryMsg);
           },
-          controller.signal
+          controller.signal,
+          (resolvedModel) => {
+            onModelResolved(resolvedModel);
+            onNotify('info', `Faol model avtomatik tanlandi: ${resolvedModel}`);
+          }
         );
 
         completedWordsCount += chunk.length;
@@ -249,7 +255,11 @@ export function AddWordsTab({
       const data = await generateSingleCardWithGemini(
         kanji.trim(),
         settings.geminiApiKey,
-        settings.geminiModel
+        settings.geminiModel,
+        (resolvedModel) => {
+          onModelResolved(resolvedModel);
+          onNotify('info', `Faol model avtomatik tanlandi: ${resolvedModel}`);
+        }
       );
       setKanji(data.kanji || kanji.trim());
       setReading(data.reading);

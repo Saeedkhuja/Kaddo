@@ -5,9 +5,26 @@ const SETTINGS_STORAGE_KEY = 'yapon_anki_settings_v1';
 const IDB_NAME = 'yapon_anki_db';
 const IDB_STORE = 'kv';
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+const RETIRED_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-3-flash-preview',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+]);
+
+export function normalizeGeminiModel(model?: string): string {
+  const clean = (model || '').trim().replace(/^models\//, '');
+  if (!clean || RETIRED_MODELS.has(clean)) {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return clean;
+}
+
 export const DEFAULT_SETTINGS: UserSettings = {
   geminiApiKey: '',
-  geminiModel: 'gemini-2.5-flash',
+  geminiModel: DEFAULT_GEMINI_MODEL,
   ttsMode: 'auto',
   ttsVoice: 'Charon',
   ttsDeviceVoice: '',
@@ -122,7 +139,11 @@ export function loadSettingsSync(): UserSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<UserSettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      geminiModel: normalizeGeminiModel(parsed.geminiModel),
+    };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

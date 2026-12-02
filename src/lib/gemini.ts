@@ -1,4 +1,5 @@
 import { GeminiModel } from '../types';
+import { DEFAULT_GEMINI_MODEL } from './storage';
 
 export interface GeneratedCardData {
   kanji: string;
@@ -8,6 +9,17 @@ export interface GeneratedCardData {
   note: string;
   compounds: string[];
 }
+
+export interface AvailableModelInfo {
+  id: string;
+  displayName: string;
+}
+
+export const RECOMMENDED_MODELS: AvailableModelInfo[] = [
+  { id: 'gemini-3.8-flash', displayName: 'gemini-3.8-flash (Eng sifatli va tez)' },
+  { id: 'gemini-3.5-flash-lite', displayName: 'gemini-3.5-flash-lite (Juda tez, yengil)' },
+  { id: 'gemini-3.1-flash-lite', displayName: 'gemini-3.1-flash-lite (Tezkor zaxira)' },
+];
 
 const SYSTEM_INSTRUCTION =
   "Sen yapon tili o‘qituvchisisan. Berilgan har bir yaponcha so‘z uchun o‘zbek tilida Anki kartasi yarat. Har bir obyektda kanji, reading (faqat hiragana/katakana), meaning (aniq o‘zbekcha tarjima), mnemonic (kanjini radikallarga ajratib, eslab qolish uchun qisqa va jonli o‘zbekcha hikoya), note (o‘xshash yaponcha so‘zlardan farqi yoki ishlatilish o‘rni) va compounds (2–3 ta eng foydali qo‘shma so‘z — So‘z (o‘zbekcha ma’nosi) formatida) bo‘lsin.";
@@ -55,7 +67,7 @@ function mapGeminiError(status: number, bodyText: string): string {
     return `Gemini serveri hozir vaqtincha band (${status}). Bir necha soniyadan so‘ng qayta urinib ko‘ring.`;
   }
   if (status === 404) {
-    return 'Tanlangan Gemini modeli topilmadi. ⚙️ Sozlamalar dan modelni gemini-2.5-flash ga o‘zgartiring.';
+    return 'Tanlangan Gemini modeli mavjud emas (404). ⚙️ Sozlamalar dan «Modellar ro‘yxatini yangilash» ni bosing.';
   }
   return `Gemini API xatoligi (${status}). Internet va API kalitni tekshiring.`;
 }
@@ -93,19 +105,91 @@ function normalizeCardItem(item: Record<string, unknown>): GeneratedCardData {
   };
 }
 
-function buildGenerationConfig(activeModel: GeminiModel, includeThinkingConfig: boolean) {
+function buildGenerationConfig(activeModel: string, includeThinkingConfig: boolean) {
   const base: Record<string, unknown> = {
     temperature: 0.4,
     responseMimeType: 'application/json',
     responseSchema: BATCH_RESPONSE_SCHEMA,
   };
+
   if (includeThinkingConfig) {
-    base.thinkingConfig =
-      activeModel === 'gemini-3-flash-preview'
-        ? { thinkingLevel: 'minimal' }
-        : { thinkingBudget: 0 };
+    const m = activeModel.toLowerCase();
+    if (m.includes('flash-lite')) {
+      base.thinkingConfig = { thinkingLevel: 'minimal' };
+    } else if (m.includes('3.8-flash') || m.includes('3.7-flash') || m.includes('gemini-3')) {
+      base.thinkingConfig = { thinkingLevel: 'low' };
+    } else if (m.includes('2.5')) {
+      base.thinkingConfig = { thinkingBudget: 0 };
+    }
   }
+
   return base;
+}
+
+/**
+ * Fetches live active text-generation models supported by the user's Gemini API key.
+ */
+export async function fetchAvailableGeminiModels(
+  apiKey: string
+): Promise<AvailableModelInfo[]> {
+  const key = apiKey.trim();
+  if (!key) return RECOMMENDED_MODELS;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`
+  );
+  if (!res.ok) {
+    throw new Error(`Modellar ro‘yxatini olib bo‘lmadi (${res.status}).`);
+  }
+
+  const json = await res.json();
+  const rawModels = Array.isArray(json?.models) ? json.models : [];
+
+  const filtered: AvailableModelInfo[] = rawModels
+    .filter((m: Record<string, unknown>) => {
+      const name = String(m.name || '').replace(/^models\//, '').toLowerCase();
+      const methods = Array.isArray(m.supportedGenerationMethods)
+        ? m.supportedGenerationMethods
+        : [];
+      if (!methods.includes('generateContent')) return false;
+      if (!name.includes('gemini')) return false;
+      if (
+        name.includes('tts') ||
+        name.includes('embedding') ||
+        name.includes('image') ||
+        name.includes('imagen') ||
+        name.includes('veo') ||
+        name.includes('robotics') ||
+        name.includes('computer-use')
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((m: Record<string, unknown>) => {
+      const id = String(m.name || '').replace(/^models\//, '');
+      const title = String(m.displayName || id);
+      return { id, displayName: `${id} (${title})` };
+    });
+
+  // Sort preferred flash models to the top
+  const priorityOrder = [
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'flash-lite',
+    'flash',
+  ];
+
+  filtered.sort((a, b) => {
+    const score = (id: string) => {
+      const idx = priorityOrder.findIndex((p) => id.toLowerCase().includes(p));
+      return idx === -1 ? 99 : idx;
+    };
+    return score(a.id) - score(b.id);
+  });
+
+  return filtered.length > 0 ? filtered : RECOMMENDED_MODELS;
 }
 
 export async function generateCardsBatchWithGemini(
@@ -114,7 +198,8 @@ export async function generateCardsBatchWithGemini(
   model: GeminiModel,
   onCardsReceived?: (cards: GeneratedCardData[]) => void,
   onRetryNotice?: (message: string) => void,
-  externalSignal?: AbortSignal
+  externalSignal?: AbortSignal,
+  onModelResolved?: (resolvedModel: string) => void
 ): Promise<GeneratedCardData[]> {
   const key = apiKey.trim();
   if (!key) {
@@ -125,8 +210,9 @@ export async function generateCardsBatchWithGemini(
   }
 
   const prompt = `Quyidagi yaponcha so‘z(lar) uchun o‘zbek tilida Anki kartalari yarat: ${words.join(', ')}`;
-  let activeModel: GeminiModel = model;
+  let activeModel = (model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
   let useThinkingConfig = true;
+  let triedModelDiscovery = false;
   const maxAttempts = 6;
   const retryDelaysSec = [3, 6, 12, 20, 32];
 
@@ -190,6 +276,25 @@ export async function generateCardsBatchWithGemini(
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
 
+      // Self-heal on 404 by discovering live models from Google API
+      if (res.status === 404 && !triedModelDiscovery) {
+        triedModelDiscovery = true;
+        try {
+          onRetryNotice?.('Faol Gemini modeli avtomatik aniqlanmoqda...');
+          const liveModels = await fetchAvailableGeminiModels(key);
+          const candidate =
+            liveModels.find((m) => m.id !== activeModel)?.id || liveModels[0]?.id;
+          if (candidate && candidate !== activeModel) {
+            activeModel = candidate;
+            useThinkingConfig = true;
+            onModelResolved?.(candidate);
+            continue;
+          }
+        } catch {
+          // ignore discovery error and surface original 404
+        }
+      }
+
       // Fallback if thinkingConfig is rejected by a model/endpoint variant
       if (
         res.status === 400 &&
@@ -201,8 +306,8 @@ export async function generateCardsBatchWithGemini(
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts) {
-        if (res.status === 503 && activeModel === 'gemini-3-flash-preview' && attempt >= 2) {
-          activeModel = 'gemini-2.5-flash';
+        if (res.status === 503 && activeModel !== 'gemini-3.5-flash-lite' && attempt >= 2) {
+          activeModel = 'gemini-3.5-flash-lite';
         }
         const retryAfterHeader = Number(res.headers.get('Retry-After'));
         const waitSec =
@@ -260,9 +365,18 @@ export async function generateCardsBatchWithGemini(
 export async function generateSingleCardWithGemini(
   word: string,
   apiKey: string,
-  model: GeminiModel
+  model: GeminiModel,
+  onModelResolved?: (resolvedModel: string) => void
 ): Promise<GeneratedCardData> {
-  const results = await generateCardsBatchWithGemini([word.trim()], apiKey, model);
+  const results = await generateCardsBatchWithGemini(
+    [word.trim()],
+    apiKey,
+    model,
+    undefined,
+    undefined,
+    undefined,
+    onModelResolved
+  );
   if (!results[0]) {
     throw new Error('Karta yaratib bo‘lmadi.');
   }

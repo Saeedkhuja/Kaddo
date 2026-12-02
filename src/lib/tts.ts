@@ -188,39 +188,67 @@ async function playWavBlob(blob: Blob, speed = 1): Promise<void> {
   });
 }
 
+const TTS_CANDIDATE_MODELS = [
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
+  'gemini-2.5-flash-preview-tts',
+];
+
+let cachedWorkingTtsModel: string | null = null;
+
 async function fetchGeminiMaleTts(
   text: string,
   apiKey: string,
   voiceName: GeminiMaleVoice
 ): Promise<Blob> {
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(
-    apiKey.trim()
-  )}`;
+  const modelsToTry = cachedWorkingTtsModel
+    ? [
+        cachedWorkingTtsModel,
+        ...TTS_CANDIDATE_MODELS.filter((m) => m !== cachedWorkingTtsModel),
+      ]
+    : TTS_CANDIDATE_MODELS;
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          parts: [{ text }],
-        },
-      ],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName,
+  let res: Response | null = null;
+  for (const modelId of modelsToTry) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelId
+    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
+
+    const attemptRes = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            parts: [{ text }],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName,
+              },
             },
           },
         },
-      },
-    }),
-  });
+      }),
+    });
 
-  if (!res.ok) {
-    throw new Error(`Gemini TTS xatoligi: ${res.status}`);
+    if (attemptRes.ok) {
+      cachedWorkingTtsModel = modelId;
+      res = attemptRes;
+      break;
+    }
+
+    if (attemptRes.status !== 404) {
+      throw new Error(`Gemini TTS xatoligi: ${attemptRes.status}`);
+    }
+  }
+
+  if (!res) {
+    throw new Error('Gemini TTS modeli topilmadi');
   }
 
   const json = await res.json();

@@ -32,7 +32,7 @@ create index if not exists cards_next_review_idx on public.cards(user_id, next_r
 create table if not exists public.user_settings (
   user_id uuid primary key references auth.users(id) on delete cascade,
   gemini_api_key text not null default '',
-  gemini_model text not null default 'gemini-2.5-flash',
+  gemini_model text not null default 'gemini-3.8-flash',
   tts_mode text not null default 'auto',
   tts_voice text not null default 'Charon',
   tts_device_voice text not null default '',

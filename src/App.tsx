@@ -15,6 +15,7 @@ import {
   loadCardsSync,
   loadSettingsSync,
   mergeCards,
+  normalizeGeminiModel,
   requestPersistentStorage,
   saveCardsLocal,
   saveSettingsLocal,
@@ -167,6 +168,7 @@ export function App() {
               ? {
                   ...localSettings,
                   ...cloudSettings,
+                  geminiModel: normalizeGeminiModel(cloudSettings.geminiModel),
                   geminiApiKey: cloudSettings.geminiApiKey || localSettings.geminiApiKey,
                 }
               : localSettings;
@@ -497,6 +499,7 @@ export function App() {
             existingDecks={existingDecks}
             settings={settings}
             onAddCards={handleAddCards}
+            onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
             onGoStudy={() => setActiveTab('study')}
             onNotify={notify}
             onOpenSettings={() => setSettingsOpen(true)}

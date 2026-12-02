@@ -16,6 +16,11 @@ import {
   X,
 } from 'lucide-react';
 import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
+import {
+  AvailableModelInfo,
+  fetchAvailableGeminiModels,
+  RECOMMENDED_MODELS,
+} from '../lib/gemini';
 import { GEMINI_MALE_VOICES, getJapaneseDeviceVoices } from '../lib/tts';
 import { Card, GeminiMaleVoice, GeminiModel, SyncState, TtsMode, UserSettings } from '../types';
 
@@ -51,6 +56,9 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [apiKey, setApiKey] = useState(settings.geminiApiKey);
+  const [availableModels, setAvailableModels] =
+    useState<AvailableModelInfo[]>(RECOMMENDED_MODELS);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [deviceVoices, setDeviceVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -73,9 +81,49 @@ export function SettingsModal({
     };
   }, []);
 
+  const refreshModels = async (keyOverride?: string, showToast = true) => {
+    const k = (keyOverride ?? apiKey).trim();
+    if (!k) {
+      if (showToast) {
+        onNotify('error', 'Avval Gemini API kalitini kiriting.');
+      }
+      return;
+    }
+    setIsLoadingModels(true);
+    try {
+      const live = await fetchAvailableGeminiModels(k);
+      setAvailableModels(live);
+      if (live.length > 0 && !live.some((m) => m.id === settings.geminiModel)) {
+        onUpdateSettings({ geminiModel: live[0].id });
+      }
+      if (showToast) {
+        onNotify('success', `${live.length} ta faol Gemini modeli topildi!`);
+      }
+    } catch (err) {
+      if (showToast) {
+        onNotify(
+          'error',
+          err instanceof Error ? err.message : 'Modellarni tekshirib bo‘lmadi.'
+        );
+      }
+    } finally {
+      setIsLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (settings.geminiApiKey.trim()) {
+      void refreshModels(settings.geminiApiKey, false);
+    }
+  }, []);
+
   const handleSaveApiKey = () => {
-    onUpdateSettings({ geminiApiKey: apiKey.trim() });
+    const trimmed = apiKey.trim();
+    onUpdateSettings({ geminiApiKey: trimmed });
     onNotify('success', 'Gemini API kaliti saqlandi!');
+    if (trimmed) {
+      void refreshModels(trimmed, false);
+    }
   };
 
   const handleCloseModal = () => {
@@ -238,20 +286,37 @@ export function SettingsModal({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8] mb-1">
-                AI Model
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block text-xs font-semibold text-[#5a5e67] dark:text-[#959ca8]">
+                  AI Model
+                </label>
+                <button
+                  type="button"
+                  onClick={() => void refreshModels(undefined, true)}
+                  disabled={isLoadingModels}
+                  className="text-[11px] font-bold text-[#5a6ad4] dark:text-[#98a4f2] hover:underline inline-flex items-center gap-1"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isLoadingModels ? 'animate-spin' : ''}`} />
+                  {isLoadingModels ? 'Tekshirilmoqda...' : 'Modellar ro‘yxatini yangilash'}
+                </button>
+              </div>
               <select
                 value={settings.geminiModel}
-                onChange={(e) =>
-                  onUpdateSettings({ geminiModel: e.target.value as GeminiModel })
-                }
+                onChange={(e) => {
+                  const chosen = e.target.value as GeminiModel;
+                  onUpdateSettings({ geminiModel: chosen });
+                  onNotify('success', `Model tanlandi: ${chosen}`);
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#f4f0e8] dark:bg-[#12151b] border border-[#dfd8c9] dark:border-[#2a303d] text-sm focus:outline-none"
               >
-                <option value="gemini-2.5-flash">gemini-2.5-flash (Tez va barqaror)</option>
-                <option value="gemini-3-flash-preview">
-                  gemini-3-flash-preview (Yangi avlod)
-                </option>
+                {!availableModels.some((m) => m.id === settings.geminiModel) && (
+                  <option value={settings.geminiModel}>{settings.geminiModel}</option>
+                )}
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.displayName}
+                  </option>
+                ))}
               </select>
             </div>
           </section>
