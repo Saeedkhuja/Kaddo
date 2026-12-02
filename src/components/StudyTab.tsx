@@ -77,6 +77,8 @@ export function StudyTab({
   const [selectedDeck, setSelectedDeck] = useState<string>('Barchasi');
   const [freePracticeMode, setFreePracticeMode] = useState(false);
   const [sessionQueue, setSessionQueue] = useState<string[]>([]);
+  const [sessionTotal, setSessionTotal] = useState(0);
+  const [sessionCompleted, setSessionCompleted] = useState(0);
   const [isFlipped, setIsFlipped] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [swipeAnim, setSwipeAnim] = useState<'left' | 'right' | null>(null);
@@ -116,6 +118,8 @@ export function StudyTab({
 
     const ids = targetCards.map((c) => c.id);
     setSessionQueue(ids);
+    setSessionTotal(ids.length);
+    setSessionCompleted(0);
     setIsFlipped(false);
     setShowConfetti(false);
   }, [selectedDeck, freePracticeMode, deckCards.length]);
@@ -177,6 +181,7 @@ export function StudyTab({
             next.splice(insertAt, 0, currentCard.id);
             return next;
           }
+          setSessionCompleted((c) => c + 1);
           if (rest.length === 0) {
             setShowConfetti(true);
           }
@@ -338,13 +343,36 @@ export function StudyTab({
       {currentCard ? (
         <div className="space-y-4">
           {/* Progress indicator */}
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 px-1">
-            <span>
-              {freePracticeMode ? 'Erkin mashq rejimi' : 'Bugungi navbat'}:{' '}
-              <strong className="text-slate-800 dark:text-slate-200">{activeQueue.length}</strong>{' '}
-              ta karta qoldi
-            </span>
-            <span className="hidden sm:inline">Space — ochish • 1–4 — baho • A — ovoz</span>
+          <div className="space-y-1.5 px-1">
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span>
+                {freePracticeMode ? 'Erkin mashq' : 'Mashq progressi'}:{' '}
+                <strong className="text-slate-800 dark:text-slate-200">
+                  {sessionCompleted} / {Math.max(sessionTotal, sessionCompleted + activeQueue.length)}
+                </strong>{' '}
+                ({activeQueue.length} ta qoldi)
+              </span>
+              <span className="hidden sm:inline">Space — ochish • 1–4 — baho • A — ovoz</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-rose-500 to-emerald-500 transition-all duration-300"
+                style={{
+                  width: `${
+                    sessionTotal > 0
+                      ? Math.min(
+                          100,
+                          Math.round(
+                            (sessionCompleted /
+                              Math.max(sessionTotal, sessionCompleted + activeQueue.length)) *
+                              100
+                          )
+                        )
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
           </div>
 
           {/* 3D Flip Card */}
@@ -577,7 +605,10 @@ export function StudyTab({
             <button
               onClick={() => {
                 setFreePracticeMode(true);
-                setSessionQueue(deckCards.map((c) => c.id));
+                const ids = deckCards.map((c) => c.id);
+                setSessionQueue(ids);
+                setSessionTotal(ids.length);
+                setSessionCompleted(0);
                 setIsFlipped(false);
                 setShowConfetti(false);
               }}

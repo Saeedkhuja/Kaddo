@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import { AddWordsTab } from './components/AddWordsTab';
 import { BottomNav } from './components/BottomNav';
@@ -41,6 +41,7 @@ export function App() {
   const [syncState, setSyncState] = useState<SyncState>('local');
   const [syncError, setSyncError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const syncInFlightRef = useRef(false);
 
   const notify = useCallback(
     (type: ToastItem['type'], message: string) => {
@@ -111,6 +112,8 @@ export function App() {
 
   const syncWithCloud = useCallback(
     async (signedInUser: User) => {
+      if (syncInFlightRef.current) return;
+      syncInFlightRef.current = true;
       setSyncState('syncing');
       setSyncError(null);
       try {
@@ -160,6 +163,8 @@ export function App() {
         setSyncState('synced');
       } catch (err) {
         handleCloudSyncError(err, true);
+      } finally {
+        syncInFlightRef.current = false;
       }
     },
     [handleCloudSyncError]
@@ -193,12 +198,9 @@ export function App() {
     };
   }, [syncWithCloud]);
 
-  const persistCardsAndSync = useCallback(
-    (nextCards: Card[], changedCards?: Card[]) => {
-      setCards(nextCards);
-      saveCardsLocal(nextCards);
-
-      if (user && changedCards && changedCards.length > 0) {
+  const syncChangedCards = useCallback(
+    (changedCards: Card[]) => {
+      if (user && changedCards.length > 0) {
         setSyncState('syncing');
         upsertCloudCards(user, changedCards)
           .then(() => {
@@ -238,14 +240,18 @@ export function App() {
   const handleReviewCard = useCallback(
     (cardId: string, rating: ReviewRating) => {
       let updatedCard: Card | null = null;
-      const nextCards = cards.map((c) => {
-        if (c.id !== cardId) return c;
-        updatedCard = applySm2Review(c, rating);
-        return updatedCard;
+      setCards((prev) => {
+        const nextCards = prev.map((c) => {
+          if (c.id !== cardId) return c;
+          updatedCard = applySm2Review(c, rating);
+          return updatedCard;
+        });
+        saveCardsLocal(nextCards);
+        return nextCards;
       });
 
       if (updatedCard) {
-        persistCardsAndSync(nextCards, [updatedCard]);
+        syncChangedCards([updatedCard]);
         const nextStreakSettings = updateStreakOnReview(settings);
         handleUpdateSettings({
           streakCount: nextStreakSettings.streakCount,
@@ -254,58 +260,73 @@ export function App() {
         });
       }
     },
-    [cards, settings, persistCardsAndSync, handleUpdateSettings]
+    [settings, syncChangedCards, handleUpdateSettings]
   );
 
   const handleAddCards = useCallback(
     (newCards: Card[]) => {
-      const nextCards = [...newCards, ...cards];
-      persistCardsAndSync(nextCards, newCards);
+      if (newCards.length === 0) return;
+      setCards((prev) => {
+        const nextCards = [...newCards, ...prev];
+        saveCardsLocal(nextCards);
+        return nextCards;
+      });
+      syncChangedCards(newCards);
     },
-    [cards, persistCardsAndSync]
+    [syncChangedCards]
   );
 
   const handleUpdateCard = useCallback(
     (updated: Card) => {
-      const nextCards = cards.map((c) => (c.id === updated.id ? updated : c));
-      persistCardsAndSync(nextCards, [updated]);
+      setCards((prev) => {
+        const nextCards = prev.map((c) => (c.id === updated.id ? updated : c));
+        saveCardsLocal(nextCards);
+        return nextCards;
+      });
+      syncChangedCards([updated]);
       notify('success', 'Karta yangilandi!');
     },
-    [cards, persistCardsAndSync, notify]
+    [syncChangedCards, notify]
   );
 
   const handleResetCard = useCallback(
     (cardId: string) => {
       const now = new Date().toISOString();
       let resetOne: Card | null = null;
-      const nextCards = cards.map((c) => {
-        if (c.id !== cardId) return c;
-        resetOne = {
-          ...c,
-          status: 'new',
-          interval: 0,
-          easeFactor: 2.5,
-          repetitions: 0,
-          lapses: 0,
-          nextReview: now,
-          lastReviewed: null,
-          updatedAt: now,
-        };
-        return resetOne;
+      setCards((prev) => {
+        const nextCards = prev.map((c) => {
+          if (c.id !== cardId) return c;
+          resetOne = {
+            ...c,
+            status: 'new',
+            interval: 0,
+            easeFactor: 2.5,
+            repetitions: 0,
+            lapses: 0,
+            nextReview: now,
+            lastReviewed: null,
+            updatedAt: now,
+          };
+          return resetOne;
+        });
+        saveCardsLocal(nextCards);
+        return nextCards;
       });
       if (resetOne) {
-        persistCardsAndSync(nextCards, [resetOne]);
+        syncChangedCards([resetOne]);
         notify('info', 'Karta «Yangi» holatiga qaytarildi.');
       }
     },
-    [cards, persistCardsAndSync, notify]
+    [syncChangedCards, notify]
   );
 
   const handleDeleteCard = useCallback(
     (cardId: string) => {
-      const nextCards = cards.filter((c) => c.id !== cardId);
-      setCards(nextCards);
-      saveCardsLocal(nextCards);
+      setCards((prev) => {
+        const nextCards = prev.filter((c) => c.id !== cardId);
+        saveCardsLocal(nextCards);
+        return nextCards;
+      });
       if (user) {
         setSyncState('syncing');
         deleteCloudCard(user, cardId)
@@ -317,25 +338,32 @@ export function App() {
       }
       notify('info', 'Karta o‘chirildi.');
     },
-    [cards, user, notify, handleCloudSyncError]
+    [user, notify, handleCloudSyncError]
   );
 
   const handleResetAllProgress = useCallback(() => {
     const now = new Date().toISOString();
-    const resetCards: Card[] = cards.map((c) => ({
-      ...c,
-      status: 'new',
-      interval: 0,
-      easeFactor: 2.5,
-      repetitions: 0,
-      lapses: 0,
-      nextReview: now,
-      lastReviewed: null,
-      updatedAt: now,
-    }));
-    persistCardsAndSync(resetCards, resetCards);
+    let resetCards: Card[] = [];
+    setCards((prev) => {
+      resetCards = prev.map((c) => ({
+        ...c,
+        status: 'new',
+        interval: 0,
+        easeFactor: 2.5,
+        repetitions: 0,
+        lapses: 0,
+        nextReview: now,
+        lastReviewed: null,
+        updatedAt: now,
+      }));
+      saveCardsLocal(resetCards);
+      return resetCards;
+    });
+    if (resetCards.length > 0) {
+      syncChangedCards(resetCards);
+    }
     notify('info', 'Barcha natijalar nolga tushirildi.');
-  }, [cards, persistCardsAndSync, notify]);
+  }, [syncChangedCards, notify]);
 
   const handleImportCards = useCallback(
     (imported: Card[]) => {
@@ -345,10 +373,14 @@ export function App() {
         updatedAt: c.updatedAt || new Date().toISOString(),
         createdAt: c.createdAt || new Date().toISOString(),
       }));
-      const merged = mergeCards(normalized, cards);
-      persistCardsAndSync(merged, normalized);
+      setCards((prev) => {
+        const merged = mergeCards(normalized, prev);
+        saveCardsLocal(merged);
+        return merged;
+      });
+      syncChangedCards(normalized);
     },
-    [cards, persistCardsAndSync]
+    [syncChangedCards]
   );
 
   const handleSpeak = useCallback(
@@ -459,6 +491,7 @@ export function App() {
             existingDecks={existingDecks}
             settings={settings}
             onAddCards={handleAddCards}
+            onGoStudy={() => setActiveTab('study')}
             onNotify={notify}
             onOpenSettings={() => setSettingsOpen(true)}
           />
@@ -477,6 +510,11 @@ export function App() {
           settings={settings}
           cards={cards}
           user={user}
+          syncState={syncState}
+          syncError={syncError}
+          onRetrySync={() => {
+            if (user) void syncWithCloud(user);
+          }}
           onUpdateSettings={handleUpdateSettings}
           onSignInGoogle={() => void handleGoogleSignIn()}
           onSignOutGoogle={() => void handleGoogleSignOut()}

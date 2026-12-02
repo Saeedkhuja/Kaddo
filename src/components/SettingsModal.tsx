@@ -15,12 +15,15 @@ import {
 } from 'lucide-react';
 import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
 import { GEMINI_MALE_VOICES, getJapaneseDeviceVoices } from '../lib/tts';
-import { Card, GeminiMaleVoice, GeminiModel, TtsMode, UserSettings } from '../types';
+import { Card, GeminiMaleVoice, GeminiModel, SyncState, TtsMode, UserSettings } from '../types';
 
 interface SettingsModalProps {
   settings: UserSettings;
   cards: Card[];
   user: User | null;
+  syncState: SyncState;
+  syncError: string | null;
+  onRetrySync: () => void;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onSignInGoogle: () => void;
   onSignOutGoogle: () => void;
@@ -34,6 +37,9 @@ export function SettingsModal({
   settings,
   cards,
   user,
+  syncState,
+  syncError,
+  onRetrySync,
   onUpdateSettings,
   onSignInGoogle,
   onSignOutGoogle,
@@ -68,6 +74,14 @@ export function SettingsModal({
   const handleSaveApiKey = () => {
     onUpdateSettings({ geminiApiKey: apiKey.trim() });
     onNotify('success', 'Gemini API kaliti saqlandi!');
+  };
+
+  const handleCloseModal = () => {
+    const trimmed = apiKey.trim();
+    if (trimmed !== settings.geminiApiKey) {
+      onUpdateSettings({ geminiApiKey: trimmed });
+    }
+    onClose();
   };
 
   const handleSaveSupabase = () => {
@@ -117,7 +131,7 @@ export function SettingsModal({
         <div className="sticky top-0 z-10 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
           <h2 className="font-bold text-base">⚙️ Sozlamalar</h2>
           <button
-            onClick={onClose}
+            onClick={handleCloseModal}
             className="w-8 h-8 rounded-full flex items-center justify-center bg-slate-100 dark:bg-slate-800 text-slate-500 hover:text-slate-900 dark:hover:text-white"
           >
             <X className="w-4 h-4" />
@@ -140,22 +154,36 @@ export function SettingsModal({
             </div>
 
             {user ? (
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold truncate">
-                    {user.user_metadata?.full_name || user.email}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold truncate">
+                      {user.user_metadata?.full_name || user.email}
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {user.email} • Har qanday qurilmadan kirish mumkin
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {user.email} • Har qanday qurilmadan kirish mumkin
-                  </div>
+                  <button
+                    onClick={onSignOutGoogle}
+                    className="px-3 py-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    Chiqish
+                  </button>
                 </div>
-                <button
-                  onClick={onSignOutGoogle}
-                  className="px-3 py-2 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Chiqish
-                </button>
+
+                {syncState === 'error' && syncError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-600 dark:text-rose-300 space-y-2">
+                    <p className="font-medium leading-relaxed">{syncError}</p>
+                    <button
+                      onClick={onRetrySync}
+                      className="px-3 py-1.5 rounded-lg bg-rose-500 text-white font-bold text-xs"
+                    >
+                      Qayta sinxronlash
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="space-y-2.5">

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { FileText, Loader2, Plus, Sparkles, Wand2 } from 'lucide-react';
+import { ArrowRight, CheckCircle2, FileText, Loader2, Plus, Sparkles, Wand2 } from 'lucide-react';
 import { generateCardsBatchWithGemini, generateSingleCardWithGemini } from '../lib/gemini';
 import { getAiLoadingQuip } from '../lib/humor';
 import { createUuid } from '../lib/storage';
@@ -9,6 +9,7 @@ interface AddWordsTabProps {
   existingDecks: string[];
   settings: UserSettings;
   onAddCards: (newCards: Card[]) => void;
+  onGoStudy: () => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
   onOpenSettings: () => void;
 }
@@ -19,10 +20,12 @@ export function AddWordsTab({
   existingDecks,
   settings,
   onAddCards,
+  onGoStudy,
   onNotify,
   onOpenSettings,
 }: AddWordsTabProps) {
   const [mode, setMode] = useState<AddMode>('batch');
+  const [lastAddedCount, setLastAddedCount] = useState(0);
 
   // Batch AI state
   const [batchInput, setBatchInput] = useState('');
@@ -87,8 +90,8 @@ export function AddWordsTab({
     }
 
     const words = batchInput
-      .split(/[\n,、]+/)
-      .map((w) => w.trim())
+      .split(/[\n,、;；\t\s]+/)
+      .map((w) => w.replace(/^\d+[.)]\s*/, '').trim())
       .filter(Boolean);
 
     if (words.length === 0) {
@@ -96,6 +99,7 @@ export function AddWordsTab({
       return;
     }
 
+    setLastAddedCount(0);
     setIsBatchRunning(true);
     setBatchProgress({ done: 0, total: words.length });
     setLoadingQuip(settings.humorEnabled ? getAiLoadingQuip() : '');
@@ -123,6 +127,7 @@ export function AddWordsTab({
         });
       }
 
+      setLastAddedCount(totalSaved);
       onNotify('success', `${totalSaved} ta karta tayyor bo‘ldi va lug‘atga saqlandi! 🎉`);
       setBatchInput('');
     } catch (err) {
@@ -190,6 +195,7 @@ export function AddWordsTab({
     );
 
     onAddCards([card]);
+    setLastAddedCount(1);
     onNotify('success', `«${card.kanji}» lug‘atga qo‘shildi!`);
     setKanji('');
     setReading('');
@@ -240,6 +246,7 @@ export function AddWordsTab({
     }
 
     onAddCards(parsedCards);
+    setLastAddedCount(parsedCards.length);
     onNotify('success', `${parsedCards.length} ta so‘z muvaffaqiyatli qo‘shildi!`);
     setManualText('');
   };
@@ -337,17 +344,36 @@ export function AddWordsTab({
                 <span>
                   Yaratilmoqda: {batchProgress.done} / {batchProgress.total}
                 </span>
-                <span>{progressPct}%</span>
+                <span>{batchProgress.done === 0 ? 'AI tayyorlamoqda...' : `${progressPct}%`}</span>
               </div>
               <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-rose-500 to-orange-500 transition-all duration-300"
-                  style={{ width: `${progressPct}%` }}
+                  className={`h-full bg-gradient-to-r from-rose-500 to-orange-500 transition-all duration-300 ${
+                    batchProgress.done === 0 ? 'animate-pulse' : ''
+                  }`}
+                  style={{ width: `${Math.max(12, progressPct)}%` }}
                 />
               </div>
               {loadingQuip && (
                 <p className="text-xs text-rose-600 dark:text-rose-300">{loadingQuip}</p>
               )}
+            </div>
+          )}
+
+          {lastAddedCount > 0 && !isBatchRunning && (
+            <div className="animate-pop-in p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{lastAddedCount} ta karta lug‘atga saqlandi!</span>
+              </div>
+              <button
+                type="button"
+                onClick={onGoStudy}
+                className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+              >
+                Mashqni boshlash
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
