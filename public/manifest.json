@@ -1,12 +1,12 @@
 {
-  "name": "Yapon Anki — Kanji & SM-2",
-  "short_name": "Yapon Anki",
-  "description": "O‘zbek tilida yapon tili lug‘ati, Kanji mnemonikasi va Gemini AI bilan SM-2 takrorlash ilovasi",
+  "name": "BATKANJI — Tungi Kanji Akademiyasi",
+  "short_name": "BATKANJI",
+  "description": "O‘zbek tilida yapon tili lug‘ati, mini hikoyalar, Kanji mnemonikasi va Gemini AI bilan SM-2 tizimi",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#12151b",
-  "theme_color": "#12151b",
+  "background_color": "#0f1218",
+  "theme_color": "#0f1218",
   "icons": [
     {
       "src": "/icon.svg",

@@ -54,3 +54,22 @@ export interface ToastItem {
   type: 'success' | 'error' | 'info' | 'humor';
   message: string;
 }
+
+export type StoryStyle = 'story' | 'news';
+
+export interface StorySentence {
+  ja: string;
+  reading: string;
+  uz: string;
+}
+
+export interface MiniStory {
+  id: string;
+  style: StoryStyle;
+  deck: string;
+  titleJa: string;
+  titleUz: string;
+  sentences: StorySentence[];
+  usedWords: string[];
+  createdAt: string;
+}

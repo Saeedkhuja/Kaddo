@@ -1,7 +1,8 @@
-import { Card, UserSettings } from '../types';
+import { Card, MiniStory, UserSettings } from '../types';
 
 const CARDS_STORAGE_KEY = 'yapon_anki_cards_v1';
 const SETTINGS_STORAGE_KEY = 'yapon_anki_settings_v1';
+const STORIES_STORAGE_KEY = 'batkanji_stories_v1';
 const IDB_NAME = 'yapon_anki_db';
 const IDB_STORE = 'kv';
 
@@ -156,6 +157,25 @@ export function saveSettingsLocal(settings: UserSettings): void {
     // ignore quota errors
   }
   void writeIdb(SETTINGS_STORAGE_KEY, settings);
+}
+
+export function loadStoriesSync(): MiniStory[] {
+  try {
+    const raw = localStorage.getItem(STORIES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStoriesLocal(stories: MiniStory[]): void {
+  try {
+    localStorage.setItem(STORIES_STORAGE_KEY, JSON.stringify(stories.slice(0, 12)));
+  } catch {
+    // ignore quota errors
+  }
 }
 
 /**

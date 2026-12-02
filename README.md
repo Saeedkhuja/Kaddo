@@ -1,6 +1,6 @@
-# Yapon Anki — O‘zbekcha Kanji, Mnemonika & Gemini AI
+# BATKANJI — Tungi Kanji Akademiyasi (Kanji, Mini Hikoyalar & Gemini AI)
 
-O‘zbek tilida so‘zlashuvchilar uchun **SM-2 takrorlash algoritmi**, **Kanji mnemonikasi**, **Gemini AI** karta yaratuvchi va **tabiiy erkak yapon ovozi** hamda **Google + Supabase** bulutli sinxronizatsiyasiga ega mobilga moslashgan veb-ilova.
+O‘zbek tilida so‘zlashuvchilar uchun **SM-2 takrorlash algoritmi**, **Kanji mnemonikasi**, **so‘zlar asosida 5–6 gapli mini hikoyalar/yangiliklar**, **Gemini AI** va **tabiiy erkak yapon ovozi** hamda **Google + Supabase** bulutli sinxronizatsiyasiga ega mobilga moslashgan veb-ilova.
 
 ## Asosiy imkoniyatlar
 - **SM-2 Anki algoritmi:** Qayta (`< 1 daq`, shu sessiyada 2 ta kartadan keyin), Qiyin, Yaxshi, Oson.

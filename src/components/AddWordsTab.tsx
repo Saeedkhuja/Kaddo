@@ -364,13 +364,13 @@ export function AddWordsTab({
   return (
     <div className="space-y-4">
       {/* Mode Switcher */}
-      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#e9e3d7] dark:bg-[#1a1e26] border border-[#dfd8c9] dark:border-[#262c38]">
+      <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#e9e3d7] dark:bg-[#171b24] border border-[#dfd8c9] dark:border-[#262c3a]">
         <button
           onClick={() => setMode('batch')}
           className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all ${
             mode === 'batch'
-              ? 'bg-[#faf8f3] dark:bg-[#242934] text-[#c5584e] dark:text-[#e28279] shadow-sm'
-              : 'text-[#5a5e67] dark:text-[#959ca8]'
+              ? 'bg-[#faf8f3] dark:bg-[#222836] text-[#9c6e1b] dark:text-[#e4bb67] shadow-sm'
+              : 'text-[#5a5e67] dark:text-[#8f96a4]'
           }`}
         >
           <Sparkles className="w-4 h-4 shrink-0" />
@@ -380,8 +380,8 @@ export function AddWordsTab({
           onClick={() => setMode('single')}
           className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all ${
             mode === 'single'
-              ? 'bg-[#faf8f3] dark:bg-[#242934] text-[#c5584e] dark:text-[#e28279] shadow-sm'
-              : 'text-[#5a5e67] dark:text-[#959ca8]'
+              ? 'bg-[#faf8f3] dark:bg-[#222836] text-[#9c6e1b] dark:text-[#e4bb67] shadow-sm'
+              : 'text-[#5a5e67] dark:text-[#8f96a4]'
           }`}
         >
           <Wand2 className="w-4 h-4 shrink-0" />
@@ -391,8 +391,8 @@ export function AddWordsTab({
           onClick={() => setMode('manual')}
           className={`py-2.5 px-2 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all ${
             mode === 'manual'
-              ? 'bg-[#faf8f3] dark:bg-[#242934] text-[#c5584e] dark:text-[#e28279] shadow-sm'
-              : 'text-[#5a5e67] dark:text-[#959ca8]'
+              ? 'bg-[#faf8f3] dark:bg-[#222836] text-[#9c6e1b] dark:text-[#e4bb67] shadow-sm'
+              : 'text-[#5a5e67] dark:text-[#8f96a4]'
           }`}
         >
           <FileText className="w-4 h-4 shrink-0" />
@@ -563,7 +563,7 @@ export function AddWordsTab({
             <button
               type="submit"
               disabled={isBatchRunning}
-              className="flex-1 py-3.5 rounded-2xl bg-[#c5584e] hover:bg-[#b54c42] disabled:opacity-60 text-[#faf8f3] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all"
+              className="flex-1 py-3.5 rounded-2xl bg-[#d4a64a] hover:bg-[#c5963a] disabled:opacity-60 text-[#0f1218] font-extrabold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all"
             >
               {isBatchRunning ? (
                 <>
@@ -704,7 +704,7 @@ export function AddWordsTab({
 
           <button
             type="submit"
-            className="w-full py-3.5 rounded-2xl bg-[#c5584e] hover:bg-[#b54c42] text-[#faf8f3] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all"
+            className="w-full py-3.5 rounded-2xl bg-[#d4a64a] hover:bg-[#c5963a] text-[#0f1218] font-extrabold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all"
           >
             <Plus className="w-4 h-4" />
             Lug‘atga saqlash
@@ -753,7 +753,7 @@ export function AddWordsTab({
 
           <button
             type="submit"
-            className="w-full py-3.5 rounded-2xl bg-[#c5584e] hover:bg-[#b54c42] text-[#faf8f3] font-bold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all"
+            className="w-full py-3.5 rounded-2xl bg-[#d4a64a] hover:bg-[#c5963a] text-[#0f1218] font-extrabold text-sm flex items-center justify-center gap-2 shadow-md active:scale-[0.99] transition-all"
           >
             <Plus className="w-4 h-4" />
             Ro‘yxatni qo‘shish

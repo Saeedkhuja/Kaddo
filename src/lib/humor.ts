@@ -2,42 +2,65 @@ import { ReviewRating } from '../types';
 
 const RATING_QUIPS: Record<ReviewRating, string[]> = {
   1: [
-    'Xavotir olmang, samuray ham birinchi kunda qilichini tushirib qo‘ygan 🥷',
-    'Miyaga "Ctrl+Z" ketdi — 2 ta kartadan keyin qayta ushlaymiz!',
-    'Bu Kanji biroz qaysar ekan, hozir yana yuzma-yuz kelamiz 👀',
-    'Yiqilgan polvon kurashga to‘ymas — yana bir urinamiz! 💪',
+    '«Nega yiqilamiz, Bryus? Qayta turishni o‘rganish uchun!» — 2 kartadan keyin yana keladi 🦇',
+    'Batkompyuter bu Kanjini xotiraga qayta yukladi — hozir ushlab olamiz 🖥️',
+    'Hatto Tungi Ritsar ham birinchi kechada yiqilgan. Qayta urinamiz! ⚡',
+    'Bu Kanji Jokerdek ayyor ekan — 2 ta kartadan keyin yuzma-yuz kelamiz 🃏',
   ],
   2: [
-    'Qiyin bo‘lsa ham taslim bo‘lmadingiz — mana bu xarakter! 🔥',
-    'Sal o‘ylantirdi-a? Ertagacha miya pishirib qo‘yadi 🧠',
-    'Yaponlar bunga "Ganbatte!" deydi, biz "Bos!" deymiz ⚡',
-    'Yarim yo‘l bosildi, keyingi safar suvdek ketadi 🌊',
+    'Batarang sal chetga ketdi, lekin nishon yaqin — ertaga aniq tegadi 🎯',
+    'Qiyinmi? Gotham ham bir kunda qutqarilmagan. Davom etamiz! 🌙',
+    'Alfred choy uzatdi: «Yaxshi harakat, janob!» ☕🦇',
+    'Yarim yo‘l bosildi — keyingi safar soyadek yengil o‘tadi ⚡',
   ],
   3: [
-    'Chotki! Xotira chiroyli ishlayapti ✨',
-    'Ajoyib temp! Tokioga chipta olishga yaqinlashyapmiz ✈️',
-    'To‘ppa-to‘g‘ri! Miyada yangi neyron ko‘prigi ochildi 🌉',
-    'Barakalla, sensay ko‘rsa choy quyib berardi 🍵',
+    'Batkompyuter tasdiqladi: xotira a’lo darajada ishlayapti! 🖥️✨',
+    'Gotham xavfsiz, Kanji esa miyada muhrlandi 🦇',
+    'Alfred qarsak chalmoqda! Ajoyib temp 👏',
+    'To‘ppa-to‘g‘ri! Tokiogacha bitta Batarang masofada qoldi 🚀',
   ],
   4: [
-    'Vay-bo‘, yaponiyaliklar ham sizdan so‘rab o‘rganadi hozir! 🚀',
-    'Kanjini ko‘z yumib ham o‘qib tashlayapsiz-ku! 😎',
-    'Tezlik — shinkansen darajasida! 🚄',
-    'Osonmi? Demak darajangiz N1 ga qarab ketmoqda 👑',
+    'Bu tezlik bilan ertalabgacha Tokioni ham qutqarib yuborasiz! 🦇⚡',
+    'Vay-bo‘, Batmobil tezligida yodlayapsiz-ku! 🏎️💨',
+    'Qorong‘uda ham ko‘z yumib o‘qib tashlayapsiz — N1 darajasi yaqin 👑',
+    'Joker buni ko‘rsa o‘zi taslim bo‘lardi 😎🃏',
   ],
 };
 
+const BATMAN_DAILY_QUOTES: { quote: string; tag: string }[] = [
+  {
+    quote: 'Qahramon bo‘lish shart emas — har kuni 15 daqiqa Kanji takrorlash ham haqiqiy kuch.',
+    tag: 'Tungi Akademiya',
+  },
+  {
+    quote: 'Bryus Ueyn kunduzi oddiy odam, kechasi esa 50 ta Kanji yodlaydi.',
+    tag: 'Gotham × Tokyo',
+  },
+  {
+    quote: 'Qorong‘ulikdan qo‘rqma — eng yaxshi xotira sokin tunda charxlanadi.',
+    tag: 'Batkompyuter',
+  },
+  {
+    quote: 'Alfred eslatmoqda: «Choy sovimasidan 10 ta so‘zni takrorlab oling, janob.»',
+    tag: 'Wayne Manor',
+  },
+  {
+    quote: 'Superkuching yo‘qmi? Sening superkuching — intizom va SM-2 algoritmi.',
+    tag: 'Tungi Ritsar',
+  },
+];
+
 const AI_LOADING_QUIPS = [
-  'Yapon o‘qituvchingiz choy damlab, kartalarni yozyapti... 🍵',
-  'Radikallar bitta-bitta hikoyaga aylantirilmoqda... 🧠',
-  'Kanjilarning sirlari o‘zbekchaga tarjima qilinyapti... ✨',
-  'Shoshmang, eng zo‘r mnemonika o‘ylab topilyapti... 🎌',
+  'Batkompyuter ma’lumotlarni tahlil qilmoqda... 🖥️🦇',
+  'Alfred har bir Kanji uchun hikoya tayyorlamoqda... ☕',
+  'Tungi patrul: radikallar bitta-bitta yig‘ilmoqda... 🌙',
+  'Tokio arxividan eng foydali qo‘shma so‘zlar qidirilmoqda... ⚡',
 ];
 
 const SESSION_COMPLETE_QUIPS = [
-  'Bugungi reja bajarildi! Endi bir piyola choy ichsangiz ham yarashadi 🍵',
-  'Barcha navbatdagi kartalar yakson qilindi! Haqiqiy Kanji ninzyasi 🥷',
-  'Aql chiniqdi, xotira charxlandi. Ertaga yana uchrashamiz! 🌸',
+  'Bugungi patrul muvaffaqiyatli yakunlandi! Alfred choy damlab qo‘ydi 🦇☕',
+  'Navbatdagi barcha Kanjilar bo‘ysundirildi. Gotham tinch uxlashi mumkin 🌙✨',
+  'Ajoyib intizom! Ertaga Bat-signal yana yonganda ko‘rishamiz ⚡',
 ];
 
 function pickRandom<T>(items: T[]): T {
@@ -46,6 +69,11 @@ function pickRandom<T>(items: T[]): T {
 
 export function getRatingQuip(rating: ReviewRating): string {
   return pickRandom(RATING_QUIPS[rating]);
+}
+
+export function getBatmanQuote(): { quote: string; tag: string } {
+  const dayIndex = new Date().getDate() % BATMAN_DAILY_QUOTES.length;
+  return BATMAN_DAILY_QUOTES[dayIndex];
 }
 
 export function getAiLoadingQuip(): string {
@@ -60,24 +88,24 @@ export function getTimeGreeting(): { title: string; subtitle: string } {
   const hour = new Date().getHours();
   if (hour >= 0 && hour < 5) {
     return {
-      title: 'Tungi ninja rejimi 🥷',
-      subtitle: 'Hamma uxlaganda Kanji yodlayotganlar ertaga hammani hayratda qoldiradi.',
+      title: 'Tungi patrul rejimi 🦇',
+      subtitle: 'Hamma uxlaganda Kanji yodlayotganlar haqiqiy natijaga erishadi.',
     };
   }
   if (hour < 12) {
     return {
-      title: 'Xayrli tong! おはよう ☀️',
-      subtitle: 'Ertalabki toza miya bilan 10 ta Kanji — kunning eng zo‘r starti.',
+      title: 'Xayrli tong, Ritsar! おはよう ☀️',
+      subtitle: 'Ertalabki sokinlikda bir nechta Kanji — kunning eng kuchli starti.',
     };
   }
   if (hour < 18) {
     return {
-      title: 'Kuningiz xayrli o‘tsin! こんにちは ⚡',
-      subtitle: 'Bir daqiqa tanaffus qilib, bir nechta so‘zni takrorlab oling.',
+      title: 'Kuningiz samarali o‘tsin! こんにちは ⚡',
+      subtitle: 'Qisqa tanaffus qilib, bugungi bo‘limlaringizni tekshirib oling.',
     };
   }
   return {
     title: 'Xayrli kech! こんばんは 🌙',
-    subtitle: 'Uxlashdan oldin takrorlangan so‘zlar tushda ham esda qoladi.',
+    subtitle: 'Bat-signal yondi — kechki mashq bilan xotirani mustahkamlang.',
   };
 }

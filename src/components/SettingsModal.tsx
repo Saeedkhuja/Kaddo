@@ -157,7 +157,7 @@ export function SettingsModal({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `yapon-anki-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `batkanji-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -447,9 +447,9 @@ export function SettingsModal({
             <div className="flex items-center gap-2.5">
               <Sparkles className="w-4 h-4 text-[#5a6ad4] dark:text-[#8d9af0]" />
               <div>
-                <div className="text-sm font-bold">Hazillar va motivatsiya</div>
+                <div className="text-sm font-bold">Batman motivatsiyasi va hazillar</div>
                 <div className="text-xs text-[#6c707a] dark:text-[#959ca8]">
-                  Mashq paytida samimiy o‘zbekcha hazil va daldalar
+                  Gotham uslubida samimiy o‘zbekcha hazil va daldalar
                 </div>
               </div>
             </div>

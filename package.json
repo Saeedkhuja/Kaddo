@@ -1,8 +1,8 @@
 {
-  "name": "yapon-anki",
+  "name": "batkanji",
   "version": "1.0.0",
   "type": "module",
-  "description": "O‘zbek tilida yapon tili lug‘ati, Kanji mnemonikasi va Gemini AI bilan SM-2 Anki ilovasi",
+  "description": "BATKANJI — O‘zbek tilida yapon tili lug‘ati, mini hikoyalar, Kanji mnemonikasi va Gemini AI bilan SM-2 ilovasi",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

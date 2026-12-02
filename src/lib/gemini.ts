@@ -1,4 +1,4 @@
-import { GeminiModel } from '../types';
+import { GeminiModel, StorySentence, StoryStyle } from '../types';
 import { DEFAULT_GEMINI_MODEL } from './storage';
 
 export interface GeneratedCardData {
@@ -381,4 +381,173 @@ export async function generateSingleCardWithGemini(
     throw new Error('Karta yaratib bo‘lmadi.');
   }
   return results[0];
+}
+
+export interface GeneratedStoryResult {
+  titleJa: string;
+  titleUz: string;
+  sentences: StorySentence[];
+  usedWords: string[];
+}
+
+const STORY_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    titleJa: { type: 'STRING' },
+    titleUz: { type: 'STRING' },
+    usedWords: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+    },
+    sentences: {
+      type: 'ARRAY',
+      items: {
+        type: 'OBJECT',
+        properties: {
+          ja: { type: 'STRING' },
+          reading: { type: 'STRING' },
+          uz: { type: 'STRING' },
+        },
+        required: ['ja', 'reading', 'uz'],
+      },
+    },
+  },
+  required: ['titleJa', 'titleUz', 'usedWords', 'sentences'],
+};
+
+export async function generateMiniStoryWithGemini(
+  words: { kanji: string; meaning: string }[],
+  style: StoryStyle,
+  apiKey: string,
+  model: GeminiModel,
+  onModelResolved?: (resolvedModel: string) => void
+): Promise<GeneratedStoryResult> {
+  const key = apiKey.trim();
+  if (!key) {
+    throw new Error('Avval ⚙️ Sozlamalar bo‘limida Gemini API kalitini kiriting.');
+  }
+  if (words.length === 0) {
+    throw new Error('Hikoya yaratish uchun lug‘atda kamida 1 ta so‘z bo‘lishi kerak.');
+  }
+
+  const wordListText = words
+    .slice(0, 12)
+    .map((w) => `${w.kanji} (${w.meaning})`)
+    .join(', ');
+
+  const styleInstruction =
+    style === 'news'
+      ? "Zamonaviy Yaponiya yoki Tokio hayoti haqida 5–6 ta gapdan iborat qisqa, tushunarli mini-yangilik (NHK Web Easy uslubida) yoz."
+      : "Qiziqarli, jonli va biroz sirli (masalan, tungi Tokio yoki kundalik sarguzasht ruhidagi) 5–6 ta gapdan iborat qisqa mini-hikoya yoz.";
+
+  const systemPrompt =
+    "Sen yapon tili o‘qituvchisisian. Foydalanuvchi yodlayotgan yaponcha so‘zlardan iloji boricha ko‘prog‘ini tabiiy ravishda ishlatib, aynan 5 yoki 6 ta gapdan iborat o‘qishga qulay yaponcha matn tuz. Har bir gap uchun: `ja` (tabiiy yaponcha gap), `reading` (o‘sha gapning to‘liq hiragana/katakana o‘qilishi) va `uz` (aniq o‘zbekcha tarjimasi) ber.";
+
+  const userPrompt = `${styleInstruction}\nIshlatilishi kerak bo‘lgan so‘zlar: ${wordListText}`;
+
+  let activeModel = (model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
+  let useThinkingConfig = true;
+  let triedDiscovery = false;
+
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      activeModel
+    )}:generateContent?key=${encodeURIComponent(key)}`;
+
+    const genConfig: Record<string, unknown> = {
+      temperature: 0.7,
+      responseMimeType: 'application/json',
+      responseSchema: STORY_RESPONSE_SCHEMA,
+    };
+
+    if (useThinkingConfig) {
+      const m = activeModel.toLowerCase();
+      if (m.includes('flash-lite')) {
+        genConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+      } else if (m.includes('3.8-flash') || m.includes('3.7-flash') || m.includes('gemini-3')) {
+        genConfig.thinkingConfig = { thinkingLevel: 'low' };
+      } else if (m.includes('2.5')) {
+        genConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemPrompt }] },
+          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+          generationConfig: genConfig,
+        }),
+      });
+    } catch {
+      if (attempt < 4) {
+        await sleep(2500);
+        continue;
+      }
+      throw new Error('Tarmoq xatoligi: Internet aloqasini tekshiring.');
+    }
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      if (res.status === 404 && !triedDiscovery) {
+        triedDiscovery = true;
+        try {
+          const live = await fetchAvailableGeminiModels(key);
+          const candidate = live.find((m) => m.id !== activeModel)?.id || live[0]?.id;
+          if (candidate && candidate !== activeModel) {
+            activeModel = candidate;
+            useThinkingConfig = true;
+            onModelResolved?.(candidate);
+            continue;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (res.status === 400 && useThinkingConfig && errText.toLowerCase().includes('thinking')) {
+        useThinkingConfig = false;
+        continue;
+      }
+      if (RETRYABLE_STATUSES.has(res.status) && attempt < 4) {
+        await sleep(attempt * 3000);
+        continue;
+      }
+      throw new Error(mapGeminiError(res.status, errText));
+    }
+
+    const json = await res.json();
+    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) {
+      throw new Error('Gemini bo‘sh javob qaytardi. Qayta urinib ko‘ring.');
+    }
+
+    const parsed = JSON.parse(rawText) as Partial<GeneratedStoryResult>;
+    const sentences = Array.isArray(parsed.sentences)
+      ? parsed.sentences
+          .map((s) => ({
+            ja: String(s.ja || '').trim(),
+            reading: String(s.reading || '').trim(),
+            uz: String(s.uz || '').trim(),
+          }))
+          .filter((s) => s.ja)
+      : [];
+
+    if (sentences.length === 0) {
+      throw new Error('Hikoya gaplari yaratilmadi. Qayta urining.');
+    }
+
+    return {
+      titleJa: String(parsed.titleJa || '今日の物語').trim(),
+      titleUz: String(parsed.titleUz || 'Bugungi hikoya').trim(),
+      sentences,
+      usedWords: Array.isArray(parsed.usedWords)
+        ? parsed.usedWords.map((w) => String(w).trim()).filter(Boolean)
+        : [],
+    };
+  }
+
+  throw new Error('Hikoya yaratib bo‘lmadi. Birozdan so‘ng qayta urining.');
 }

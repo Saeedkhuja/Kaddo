@@ -1,5 +1,5 @@
 -- ============================================================================
--- Yapon Anki — Supabase PostgreSQL Schema & Row Level Security (RLS)
+-- BATKANJI — Supabase PostgreSQL Schema & Row Level Security (RLS)
 -- Ushbu faylni Supabase Dashboard -> SQL Editor ga nusxalab Run qiling.
 -- ============================================================================
 

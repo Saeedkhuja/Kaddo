@@ -73,7 +73,7 @@ export function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', settings.theme === 'dark' ? '#12151b' : '#f4f0e8');
+      metaTheme.setAttribute('content', settings.theme === 'dark' ? '#0f1218' : '#f3efe6');
     }
   }, [settings.theme]);
 
@@ -472,6 +472,8 @@ export function App() {
             onSpeak={handleSpeak}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
+            onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
+            onNotify={notify}
             hasGoogleUser={Boolean(user)}
             onGoogleSignIn={() => void handleGoogleSignIn()}
           />

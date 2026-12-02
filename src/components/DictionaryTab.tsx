@@ -123,8 +123,8 @@ export function DictionaryTab({
               onClick={() => setStatusFilter(tab.id)}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 statusFilter === tab.id
-                  ? 'bg-[#c5584e] text-[#faf8f3]'
-                  : 'bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-[#5a5e67] dark:text-[#a8aeb8]'
+                  ? 'bg-[#d4a64a] text-[#0f1218] font-bold'
+                  : 'bg-[#faf8f3] dark:bg-[#171b24] border border-[#e4ded2] dark:border-[#262c3a] text-[#5a5e67] dark:text-[#a8aeb8]'
               }`}
             >
               {tab.label}

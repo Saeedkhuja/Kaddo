@@ -14,9 +14,9 @@
     overscroll-behavior-y: contain;
   }
 
-  /* Warm Washi Paper Light & Soft Sumi Ink Dark — zero eye strain for long study */
+  /* Gotham Sumi Dark (#0f1218) & Warm Washi Paper Light (#f3efe6) — zero eye strain */
   body {
-    @apply bg-[#f4f0e8] text-[#22252c] dark:bg-[#12151b] dark:text-[#e6e4dd] transition-colors duration-300;
+    @apply bg-[#f3efe6] text-[#22252c] dark:bg-[#0f1218] dark:text-[#e5e3dc] transition-colors duration-300;
   }
 }
 
@@ -42,6 +42,28 @@
   transform: rotateY(180deg);
 }
 
+/* Soft Gotham Ambient Shadow & Bat-Signal Glow */
+.bat-card {
+  box-shadow:
+    0 8px 28px -10px rgba(0, 0, 0, 0.14),
+    0 2px 6px -2px rgba(0, 0, 0, 0.06);
+}
+
+.dark .bat-card {
+  box-shadow:
+    0 12px 34px -12px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(212, 166, 74, 0.06);
+}
+
+.bat-signal-glow {
+  background: radial-gradient(
+    circle at 80% 10%,
+    rgba(212, 166, 74, 0.09) 0%,
+    rgba(212, 166, 74, 0.02) 45%,
+    transparent 70%
+  );
+}
+
 /* Smooth Micro-animations */
 @keyframes floatSlow {
   0%, 100% {
@@ -52,10 +74,30 @@
   }
 }
 
+@keyframes batGlide {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-4px) rotate(-1.5deg);
+  }
+}
+
+@keyframes signalPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.06);
+  }
+}
+
 @keyframes popIn {
   0% {
     opacity: 0;
-    transform: scale(0.95) translateY(6px);
+    transform: scale(0.96) translateY(6px);
   }
   100% {
     opacity: 1;
@@ -100,6 +142,14 @@
   animation: floatSlow 3.8s ease-in-out infinite;
 }
 
+.animate-bat-glide {
+  animation: batGlide 4.2s ease-in-out infinite;
+}
+
+.animate-signal-pulse {
+  animation: signalPulse 3.6s ease-in-out infinite;
+}
+
 .animate-pop-in {
   animation: popIn 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
@@ -134,5 +184,5 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  @apply bg-[#cfc7b8] dark:bg-[#2d3340] rounded-full;
+  @apply bg-[#cfc7b8] dark:bg-[#2a303d] rounded-full;
 }
