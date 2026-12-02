@@ -136,6 +136,20 @@ function extractCompletedObjects(
   return { objects, nextScanIndex: lastConsumedEnd };
 }
 
+function buildGenerationConfig(activeModel: GeminiModel) {
+  const thinkingConfig =
+    activeModel === 'gemini-3-flash-preview'
+      ? { thinkingLevel: 'minimal' }
+      : { thinkingBudget: 0 };
+
+  return {
+    temperature: 0.4,
+    responseMimeType: 'application/json',
+    responseSchema: BATCH_RESPONSE_SCHEMA,
+    thinkingConfig,
+  };
+}
+
 export async function generateCardsBatchWithGemini(
   words: string[],
   apiKey: string,
@@ -156,7 +170,13 @@ export async function generateCardsBatchWithGemini(
 
   let res: Response | null = null;
   let activeModel: GeminiModel = model;
+  let activeController: AbortController | null = null;
   let activeTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  const resetInactivityTimeout = (controller: AbortController) => {
+    if (activeTimeoutId) clearTimeout(activeTimeoutId);
+    activeTimeoutId = setTimeout(() => controller.abort(), 45000);
+  };
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -164,7 +184,8 @@ export async function generateCardsBatchWithGemini(
     )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
 
     const controller = new AbortController();
-    activeTimeoutId = setTimeout(() => controller.abort(), 45000);
+    activeController = controller;
+    resetInactivityTimeout(controller);
 
     try {
       res = await fetch(endpoint, {
@@ -181,11 +202,7 @@ export async function generateCardsBatchWithGemini(
               parts: [{ text: prompt }],
             },
           ],
-          generationConfig: {
-            temperature: 0.4,
-            responseMimeType: 'application/json',
-            responseSchema: BATCH_RESPONSE_SCHEMA,
-          },
+          generationConfig: buildGenerationConfig(activeModel),
         }),
       });
     } catch (err) {
@@ -237,6 +254,27 @@ export async function generateCardsBatchWithGemini(
   let accumulatedJson = '';
   let scanIndex = 0;
 
+  const processSseLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (!payload || payload === '[DONE]') return;
+
+    try {
+      const eventJson = JSON.parse(payload);
+      const parts = eventJson?.candidates?.[0]?.content?.parts;
+      if (Array.isArray(parts)) {
+        for (const part of parts) {
+          if (typeof part?.text === 'string') {
+            accumulatedJson += part.text;
+          }
+        }
+      }
+    } catch {
+      // ignore incomplete SSE line
+    }
+  };
+
   try {
     if (res.body) {
       const reader = res.body.getReader();
@@ -246,32 +284,34 @@ export async function generateCardsBatchWithGemini(
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
+        if (activeController) {
+          resetInactivityTimeout(activeController);
+        }
         sseBuffer += decoder.decode(value, { stream: true });
 
         const lines = sseBuffer.split('\n');
         sseBuffer = lines.pop() ?? '';
 
         for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line.startsWith('data:')) continue;
-          const payload = line.slice(5).trim();
-          if (!payload || payload === '[DONE]') continue;
-
-          try {
-            const eventJson = JSON.parse(payload);
-            const parts = eventJson?.candidates?.[0]?.content?.parts;
-            if (Array.isArray(parts)) {
-              for (const part of parts) {
-                if (typeof part?.text === 'string') {
-                  accumulatedJson += part.text;
-                }
-              }
-            }
-          } catch {
-            // ignore incomplete SSE line
-          }
+          processSseLine(rawLine);
         }
 
+        const { objects, nextScanIndex } = extractCompletedObjects(accumulatedJson, scanIndex);
+        if (objects.length > 0) {
+          scanIndex = nextScanIndex;
+          for (const card of objects) {
+            streamedCards.push(card);
+            onCardStreamed?.(card);
+          }
+        }
+      }
+
+      // Flush final buffered SSE line after stream ends
+      sseBuffer += decoder.decode();
+      if (sseBuffer.trim()) {
+        for (const rawLine of sseBuffer.split('\n')) {
+          processSseLine(rawLine);
+        }
         const { objects, nextScanIndex } = extractCompletedObjects(accumulatedJson, scanIndex);
         if (objects.length > 0) {
           scanIndex = nextScanIndex;

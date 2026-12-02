@@ -117,15 +117,16 @@ export function AddWordsTab({
     setBatchProgress({ done: 0, total: words.length });
     setLoadingQuip(settings.humorEnabled ? getAiLoadingQuip() : '');
 
+    const CHUNK_SIZE = 25;
     let totalSaved = 0;
     let completedWordsCount = 0;
     try {
-      for (let i = 0; i < words.length; i += 5) {
+      for (let i = 0; i < words.length; i += CHUNK_SIZE) {
         if (i > 0) {
           // Gentle pause between chunks to avoid 503/429 bursts
-          await new Promise((r) => setTimeout(r, 700));
+          await new Promise((r) => setTimeout(r, 800));
         }
-        const chunk = words.slice(i, i + 5);
+        const chunk = words.slice(i, i + CHUNK_SIZE);
         if (settings.humorEnabled) {
           setLoadingQuip(getAiLoadingQuip());
         }
@@ -341,8 +342,8 @@ export function AddWordsTab({
               AI bilan ro‘yxatdan birato‘la yaratish
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Yaponcha so‘zlarni vergul yoki yangi qator bilan yozing. Ilova ularni 5 tadan
-              bo‘lib Gemini AI orqali to‘liq o‘zbekcha kartalarga aylantiradi.
+              Yaponcha so‘zlarni vergul yoki yangi qator bilan yozing. Ilova ularni real vaqtda
+              Gemini AI orqali to‘liq o‘zbekcha kartalarga aylantiradi.
             </p>
           </div>
 
