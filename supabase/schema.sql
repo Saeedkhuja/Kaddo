@@ -54,6 +54,7 @@ drop policy if exists "Users manage own cards" on public.cards;
 create policy "Users manage own cards"
   on public.cards
   for all
+  to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
@@ -61,5 +62,11 @@ drop policy if exists "Users manage own settings" on public.user_settings;
 create policy "Users manage own settings"
   on public.user_settings
   for all
+  to authenticated
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
+
+-- 4. Jadval ruxsatlari (authenticated foydalanuvchilar uchun)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on table public.cards to authenticated;
+grant select, insert, update, delete on table public.user_settings to authenticated;
