@@ -42,12 +42,21 @@ function mapGeminiError(status: number, bodyText: string): string {
     return 'Gemini API kalitiga ruxsat berilmadi. Kalitni ⚙️ Sozlamalar da yangilang.';
   }
   if (status === 429) {
-    return 'Gemini API limiti vaqtincha to‘ldi. 10-15 soniyadan so‘ng qayta urinib ko‘ring.';
+    return 'Gemini API limiti vaqtincha to‘ldi (429). Bir ozdan so‘ng qayta urinib ko‘ring.';
+  }
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return `Gemini serveri hozir vaqtincha band (${status}). Bir necha soniyadan so‘ng qayta urinib ko‘ring.`;
   }
   if (status === 404) {
     return 'Tanlangan Gemini modeli topilmadi. ⚙️ Sozlamalar dan modelni gemini-2.5-flash ga o‘zgartiring.';
   }
   return `Gemini API xatoligi (${status}). Internet va API kalitni tekshiring.`;
+}
+
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function normalizeCardItem(item: Record<string, unknown>): GeneratedCardData {
@@ -131,7 +140,8 @@ export async function generateCardsBatchWithGemini(
   words: string[],
   apiKey: string,
   model: GeminiModel,
-  onCardStreamed?: (card: GeneratedCardData) => void
+  onCardStreamed?: (card: GeneratedCardData) => void,
+  onRetryNotice?: (message: string) => void
 ): Promise<GeneratedCardData[]> {
   const key = apiKey.trim();
   if (!key) {
@@ -142,60 +152,97 @@ export async function generateCardsBatchWithGemini(
   }
 
   const prompt = `Quyidagi yaponcha so‘z(lar) uchun o‘zbek tilida Anki kartalari yarat: ${words.join(', ')}`;
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
-  )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
+  const maxAttempts = 4;
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 45000);
+  let res: Response | null = null;
+  let activeModel: GeminiModel = model;
+  let activeTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
-  let res: Response;
-  try {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: SYSTEM_INSTRUCTION }],
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: prompt }],
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      activeModel
+    )}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
+
+    const controller = new AbortController();
+    activeTimeoutId = setTimeout(() => controller.abort(), 45000);
+
+    try {
+      res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: SYSTEM_INSTRUCTION }],
           },
-        ],
-        generationConfig: {
-          temperature: 0.4,
-          responseMimeType: 'application/json',
-          responseSchema: BATCH_RESPONSE_SCHEMA,
-        },
-      }),
-    });
-  } catch (err) {
-    clearTimeout(timeoutId);
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('Gemini javobi juda uzoq cho‘zildi (45s). Internetni tekshirib qayta urining.');
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: prompt }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.4,
+            responseMimeType: 'application/json',
+            responseSchema: BATCH_RESPONSE_SCHEMA,
+          },
+        }),
+      });
+    } catch (err) {
+      if (activeTimeoutId) clearTimeout(activeTimeoutId);
+      activeTimeoutId = null;
+      if (attempt < maxAttempts) {
+        const waitSec = attempt * 2;
+        onRetryNotice?.(
+          `Tarmoq uzildi, ${waitSec} soniyadan keyin avtomatik qayta urinilmoqda (${attempt}/${maxAttempts - 1})...`
+        );
+        await sleep(waitSec * 1000);
+        continue;
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        throw new Error('Gemini javobi juda uzoq cho‘zildi (45s). Internetni tekshirib qayta urining.');
+      }
+      throw new Error('Tarmoq xatoligi: Internet aloqasini tekshiring.');
     }
-    throw new Error('Tarmoq xatoligi: Internet aloqasini tekshiring.');
+
+    if (res.ok) {
+      break;
+    }
+
+    if (activeTimeoutId) clearTimeout(activeTimeoutId);
+    activeTimeoutId = null;
+    const errText = await res.text().catch(() => '');
+    if (RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts) {
+      // If preview model is overloaded with 503, try stable gemini-2.5-flash on later attempts
+      if (res.status === 503 && activeModel === 'gemini-3-flash-preview' && attempt >= 2) {
+        activeModel = 'gemini-2.5-flash';
+      }
+      const waitSec = attempt === 1 ? 2 : attempt === 2 ? 4 : 7;
+      onRetryNotice?.(
+        `Gemini serveri band (${res.status}), ${waitSec} soniyadan keyin avtomatik davom etadi...`
+      );
+      await sleep(waitSec * 1000);
+      continue;
+    }
+
+    throw new Error(mapGeminiError(res.status, errText));
   }
 
-  if (!res.ok) {
-    clearTimeout(timeoutId);
-    const errText = await res.text().catch(() => '');
-    throw new Error(mapGeminiError(res.status, errText));
+  if (!res || !res.ok) {
+    if (activeTimeoutId) clearTimeout(activeTimeoutId);
+    throw new Error('Gemini serveri band. Birozdan so‘ng qayta urinib ko‘ring.');
   }
 
   const streamedCards: GeneratedCardData[] = [];
   let accumulatedJson = '';
   let scanIndex = 0;
 
-  if (res.body) {
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let sseBuffer = '';
+  try {
+    if (res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuffer = '';
 
-    try {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -234,12 +281,11 @@ export async function generateCardsBatchWithGemini(
           }
         }
       }
-    } finally {
-      clearTimeout(timeoutId);
+    } else {
+      accumulatedJson = await res.text();
     }
-  } else {
-    clearTimeout(timeoutId);
-    accumulatedJson = await res.text();
+  } finally {
+    if (activeTimeoutId) clearTimeout(activeTimeoutId);
   }
 
   if (streamedCards.length > 0) {

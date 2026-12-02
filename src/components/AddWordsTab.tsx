@@ -118,8 +118,13 @@ export function AddWordsTab({
     setLoadingQuip(settings.humorEnabled ? getAiLoadingQuip() : '');
 
     let totalSaved = 0;
+    let completedWordsCount = 0;
     try {
       for (let i = 0; i < words.length; i += 5) {
+        if (i > 0) {
+          // Gentle pause between chunks to avoid 503/429 bursts
+          await new Promise((r) => setTimeout(r, 700));
+        }
         const chunk = words.slice(i, i + 5);
         if (settings.humorEnabled) {
           setLoadingQuip(getAiLoadingQuip());
@@ -140,8 +145,12 @@ export function AddWordsTab({
               ...prev.slice(-5),
               `${card.kanji} — ${card.meaning}`,
             ]);
+          },
+          (retryMsg) => {
+            setLoadingQuip(retryMsg);
           }
         );
+        completedWordsCount += chunk.length;
       }
 
       setLastAddedCount(totalSaved);
@@ -150,6 +159,10 @@ export function AddWordsTab({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Xatolik yuz berdi.';
       setBatchError(msg);
+      if (completedWordsCount > 0) {
+        // Keep only remaining ungenerated words so clicking again continues seamlessly
+        setBatchInput(words.slice(completedWordsCount).join('\n'));
+      }
       if (totalSaved > 0) {
         setLastAddedCount(totalSaved);
       }
