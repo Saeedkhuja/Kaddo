@@ -30,6 +30,7 @@ import { createUuid, loadStoriesSync, saveStoriesLocal } from '../lib/storage';
 import { Card, MiniStory, ReviewRating, StoryStyle, UserSettings } from '../types';
 import { BatEmblem } from './BatIcon';
 import { EmptyState } from './EmptyState';
+import { JapanExploreHub } from './JapanExploreHub';
 
 interface StudyTabProps {
   cards: Card[];
@@ -37,6 +38,7 @@ interface StudyTabProps {
   todayReviews: number;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
   onReviewCard: (cardId: string, rating: ReviewRating) => void;
+  onAddCard: (card: Card) => void;
   onSpeak: (text: string) => Promise<void>;
   onGoAdd: () => void;
   onOpenSettings: () => void;
@@ -117,6 +119,7 @@ export function StudyTab({
   todayReviews,
   onUpdateSettings,
   onReviewCard,
+  onAddCard,
   onSpeak,
   onGoAdd,
   onOpenSettings,
@@ -407,13 +410,21 @@ export function StudyTab({
 
   if (cards.length === 0) {
     return (
-      <EmptyState
-        onGoAdd={onGoAdd}
-        onOpenSettings={onOpenSettings}
-        hasGoogleUser={hasGoogleUser}
-        onGoogleSignIn={onGoogleSignIn}
-        humorEnabled={settings.humorEnabled}
-      />
+      <div className="space-y-6">
+        <EmptyState
+          onGoAdd={onGoAdd}
+          onOpenSettings={onOpenSettings}
+          hasGoogleUser={hasGoogleUser}
+          onGoogleSignIn={onGoogleSignIn}
+          humorEnabled={settings.humorEnabled}
+        />
+        <JapanExploreHub
+          cards={cards}
+          onSpeak={onSpeak}
+          onAddCard={onAddCard}
+          onNotify={onNotify}
+        />
+      </div>
     );
   }
 
@@ -572,17 +583,24 @@ export function StudyTab({
           </div>
         </section>
 
-        {/* Mini Stories & News Generator (5-6 Sentences from Your Cards) */}
+        {/* Authentic Real Japan Hub: Live NHK News, Proverbs & Facts (Zero AI) */}
+        <JapanExploreHub
+          cards={cards}
+          onSpeak={onSpeak}
+          onAddCard={onAddCard}
+          onNotify={onNotify}
+        />
+
+        {/* Optional Deck-based Practice Story Generator (5-6 Sentences) */}
         <section className="bat-card rounded-3xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] p-4 sm:p-5 space-y-4">
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2">
                 <BookOpenText className="w-4 h-4 text-[#b58428] dark:text-[#d4a64a]" />
-                So‘zlaringizdan Mini Hikoya & Yangilik (5–6 gap)
+                Bo‘lim so‘zlaringizdan 5–6 gapli Mashq Matni
               </h2>
               <p className="text-xs text-[#6c707a] dark:text-[#8f96a4] mt-0.5">
-                Lug‘atingizdagi so‘zlarni kontekstda mustahkamlash uchun qisqa yaponcha matn
-                tuzadi.
+                O‘z kartalaringizdagi so‘zlarni qisqa hikoya yoki yangilik ichida takrorlash uchun.
               </p>
             </div>
           </div>

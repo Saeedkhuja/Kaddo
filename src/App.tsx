@@ -469,6 +469,7 @@ export function App() {
             todayReviews={todayReviewsCount}
             onUpdateSettings={handleUpdateSettings}
             onReviewCard={handleReviewCard}
+            onAddCard={(card) => handleAddCards([card])}
             onSpeak={handleSpeak}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
