@@ -39,6 +39,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [syncState, setSyncState] = useState<SyncState>('local');
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const notify = useCallback(
@@ -76,9 +77,42 @@ export function App() {
     });
   }, []);
 
+  const formatSyncError = (err: unknown): string => {
+    const raw =
+      err && typeof err === 'object' && 'message' in err
+        ? String((err as { message: unknown }).message)
+        : 'Bulut bilan sinxronlab bo‘lmadi.';
+    if (
+      raw.includes('does not exist') ||
+      raw.includes('schema cache') ||
+      raw.includes('PGRST205') ||
+      raw.includes('42P01')
+    ) {
+      return 'Supabase da jadvallar topilmadi! Supabase SQL Editor da supabase/schema.sql ni Run qiling.';
+    }
+    return `Bulut sinxronlash xatosi: ${raw}`;
+  };
+
+  const handleCloudSyncError = useCallback(
+    (err: unknown, showToast = false) => {
+      if (!navigator.onLine) {
+        setSyncState('offline');
+        return;
+      }
+      const msg = formatSyncError(err);
+      setSyncState('error');
+      setSyncError(msg);
+      if (showToast) {
+        notify('error', msg);
+      }
+    },
+    [notify]
+  );
+
   const syncWithCloud = useCallback(
     async (signedInUser: User) => {
       setSyncState('syncing');
+      setSyncError(null);
       try {
         const [cloudCards, cloudSettings] = await Promise.all([
           fetchCloudCards(signedInUser),
@@ -124,11 +158,11 @@ export function App() {
         }
 
         setSyncState('synced');
-      } catch {
-        setSyncState(navigator.onLine ? 'error' : 'offline');
+      } catch (err) {
+        handleCloudSyncError(err, true);
       }
     },
-    []
+    [handleCloudSyncError]
   );
 
   // Supabase Auth session listener
@@ -167,11 +201,14 @@ export function App() {
       if (user && changedCards && changedCards.length > 0) {
         setSyncState('syncing');
         upsertCloudCards(user, changedCards)
-          .then(() => setSyncState('synced'))
-          .catch(() => setSyncState(navigator.onLine ? 'error' : 'offline'));
+          .then(() => {
+            setSyncState('synced');
+            setSyncError(null);
+          })
+          .catch((err) => handleCloudSyncError(err, true));
       }
     },
-    [user]
+    [user, handleCloudSyncError]
   );
 
   const handleUpdateSettings = useCallback(
@@ -186,13 +223,16 @@ export function App() {
         if (user) {
           setSyncState('syncing');
           upsertCloudSettings(user, next)
-            .then(() => setSyncState('synced'))
-            .catch(() => setSyncState(navigator.onLine ? 'error' : 'offline'));
+            .then(() => {
+              setSyncState('synced');
+              setSyncError(null);
+            })
+            .catch((err) => handleCloudSyncError(err, false));
         }
         return next;
       });
     },
-    [user]
+    [user, handleCloudSyncError]
   );
 
   const handleReviewCard = useCallback(
@@ -269,12 +309,15 @@ export function App() {
       if (user) {
         setSyncState('syncing');
         deleteCloudCard(user, cardId)
-          .then(() => setSyncState('synced'))
-          .catch(() => setSyncState(navigator.onLine ? 'error' : 'offline'));
+          .then(() => {
+            setSyncState('synced');
+            setSyncError(null);
+          })
+          .catch((err) => handleCloudSyncError(err, true));
       }
       notify('info', 'Karta o‘chirildi.');
     },
-    [cards, user, notify]
+    [cards, user, notify, handleCloudSyncError]
   );
 
   const handleResetAllProgress = useCallback(() => {
@@ -370,6 +413,10 @@ export function App() {
         onOpenSettings={() => setSettingsOpen(true)}
         user={user}
         syncState={syncState}
+        syncError={syncError}
+        onRetrySync={() => {
+          if (user) void syncWithCloud(user);
+        }}
         streakCount={settings.streakCount}
         onSignIn={() => void handleGoogleSignIn()}
       />

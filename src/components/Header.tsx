@@ -8,6 +8,8 @@ interface HeaderProps {
   onOpenSettings: () => void;
   user: User | null;
   syncState: SyncState;
+  syncError: string | null;
+  onRetrySync: () => void;
   streakCount: number;
   onSignIn: () => void;
 }
@@ -18,6 +20,8 @@ export function Header({
   onOpenSettings,
   user,
   syncState,
+  syncError,
+  onRetrySync,
   streakCount,
   onSignIn,
 }: HeaderProps) {
@@ -37,24 +41,31 @@ export function Header({
             </h1>
             <div className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
               {user ? (
-                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                  {syncState === 'syncing' ? (
-                    <>
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Sinxronlanmoqda...
-                    </>
-                  ) : syncState === 'offline' || syncState === 'error' ? (
-                    <>
-                      <CloudOff className="w-3 h-3 text-amber-500" />
-                      <span className="text-amber-600 dark:text-amber-400">Lokal saqlandi</span>
-                    </>
-                  ) : (
-                    <>
-                      <Cloud className="w-3 h-3" />
-                      Bulutda saqlangan
-                    </>
-                  )}
-                </span>
+                syncState === 'syncing' ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Sinxronlanmoqda...
+                  </span>
+                ) : syncState === 'offline' ? (
+                  <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
+                    <CloudOff className="w-3 h-3 text-amber-500" />
+                    Oflayn (lokal saqlandi)
+                  </span>
+                ) : syncState === 'error' ? (
+                  <button
+                    onClick={onRetrySync}
+                    title={syncError || 'Qayta sinxronlash'}
+                    className="inline-flex items-center gap-1 text-rose-500 dark:text-rose-400 hover:underline font-medium"
+                  >
+                    <CloudOff className="w-3 h-3" />
+                    Bulut xatosi (qayta urinish)
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                    <Cloud className="w-3 h-3" />
+                    Bulutda saqlangan
+                  </span>
+                )
               ) : (
                 <button
                   onClick={onSignIn}
