@@ -1,0 +1,18 @@
+{
+  "name": "Yapon Anki — Kanji & SM-2",
+  "short_name": "Yapon Anki",
+  "description": "O‘zbek tilida yapon tili lug‘ati, Kanji mnemonikasi va Gemini AI bilan SM-2 takrorlash ilovasi",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
