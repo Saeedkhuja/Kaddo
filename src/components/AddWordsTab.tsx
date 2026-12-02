@@ -39,6 +39,7 @@ export function AddWordsTab({
   // Batch AI state
   const [batchInput, setBatchInput] = useState('');
   const [batchDeck, setBatchDeck] = useState('Asosiy');
+  const [batchChunkSize, setBatchChunkSize] = useState<1 | 10>(1);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 });
   const [streamedLabels, setStreamedLabels] = useState<string[]>([]);
@@ -101,9 +102,14 @@ export function AddWordsTab({
     }
 
     const words = batchInput
-      .split(/[\n,、;；\t\s]+/)
-      .map((w) => w.replace(/^\d+[.)]\s*/, '').trim())
-      .filter(Boolean);
+      .split(/[\n,、;；\t]+/)
+      .flatMap((segment) => {
+        const cleaned = segment.replace(/^\d+[.)\-•\s]+/, '').trim();
+        if (!cleaned) return [];
+        // Split space-separated words unless the line looks like a glossed phrase
+        if (/[()]/.test(cleaned)) return [cleaned];
+        return cleaned.split(/\s+/).filter(Boolean);
+      });
 
     if (words.length === 0) {
       onNotify('error', 'Kamida bitta yaponcha so‘z kiriting.');
@@ -117,14 +123,21 @@ export function AddWordsTab({
     setBatchProgress({ done: 0, total: words.length });
     setLoadingQuip(settings.humorEnabled ? getAiLoadingQuip() : '');
 
-    const CHUNK_SIZE = 25;
+    const CHUNK_SIZE = batchChunkSize;
     let totalSaved = 0;
     let completedWordsCount = 0;
+    const pendingSaveBuffer: Card[] = [];
+
+    const flushSaveBuffer = () => {
+      if (pendingSaveBuffer.length > 0) {
+        onAddCards(pendingSaveBuffer.splice(0, pendingSaveBuffer.length));
+      }
+    };
+
     try {
       for (let i = 0; i < words.length; i += CHUNK_SIZE) {
         if (i > 0) {
-          // Gentle pause between chunks to avoid 503/429 bursts
-          await new Promise((r) => setTimeout(r, 800));
+          await new Promise((r) => setTimeout(r, CHUNK_SIZE === 1 ? 250 : 500));
         }
         const chunk = words.slice(i, i + CHUNK_SIZE);
         if (settings.humorEnabled) {
@@ -136,7 +149,10 @@ export function AddWordsTab({
           settings.geminiModel,
           (streamedItem) => {
             const card = makeCard(streamedItem, batchDeck);
-            onAddCards([card]);
+            pendingSaveBuffer.push(card);
+            if (pendingSaveBuffer.length >= 5) {
+              flushSaveBuffer();
+            }
             totalSaved += 1;
             setBatchProgress((prev) => ({
               done: Math.min(prev.total, totalSaved),
@@ -151,6 +167,7 @@ export function AddWordsTab({
             setLoadingQuip(retryMsg);
           }
         );
+        flushSaveBuffer();
         completedWordsCount += chunk.length;
       }
 
@@ -158,17 +175,19 @@ export function AddWordsTab({
       onNotify('success', `${totalSaved} ta karta tayyor bo‘ldi va lug‘atga saqlandi! 🎉`);
       setBatchInput('');
     } catch (err) {
+      flushSaveBuffer();
       const msg = err instanceof Error ? err.message : 'Xatolik yuz berdi.';
       setBatchError(msg);
-      if (completedWordsCount > 0) {
-        // Keep only remaining ungenerated words so clicking again continues seamlessly
-        setBatchInput(words.slice(completedWordsCount).join('\n'));
+      const savedOrCompleted = Math.max(completedWordsCount, totalSaved);
+      if (savedOrCompleted > 0 && savedOrCompleted < words.length) {
+        setBatchInput(words.slice(savedOrCompleted).join('\n'));
       }
       if (totalSaved > 0) {
         setLastAddedCount(totalSaved);
       }
       onNotify('error', msg);
     } finally {
+      flushSaveBuffer();
       setIsBatchRunning(false);
     }
   };
@@ -358,6 +377,43 @@ export function AddWordsTab({
               placeholder="Masalan: N3 Fe’llar yoki Kundalik"
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
             />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
+              Yuborish rejimi
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isBatchRunning}
+                onClick={() => setBatchChunkSize(1)}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                  batchChunkSize === 1
+                    ? 'bg-rose-500/12 border-rose-500 text-rose-600 dark:text-rose-400'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Bittadan (1 tadan)
+              </button>
+              <button
+                type="button"
+                disabled={isBatchRunning}
+                onClick={() => setBatchChunkSize(10)}
+                className={`py-2 px-3 rounded-xl text-xs font-bold border transition-all ${
+                  batchChunkSize === 10
+                    ? 'bg-rose-500/12 border-rose-500 text-rose-600 dark:text-rose-400'
+                    : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                Tezkor (10 tadan ⚡)
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              {batchChunkSize === 1
+                ? 'Har bir so‘z bittadan borib, bittadan qaytadi. Bepul Gemini kalitda daqiqasiga ~10 ta limit bor (429 bo‘lsa o‘zi kutib davom etadi).'
+                : '71 ta so‘z atigi 8 ta so‘rovda ~25 soniyada tayyor bo‘ladi (limitga tushmaydi).'}
+            </p>
           </div>
 
           <div>
