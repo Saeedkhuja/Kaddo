@@ -10,20 +10,26 @@ import { ToastContainer } from './components/ToastContainer';
 import { applySm2Review, isCardDue, markCardLearned } from './lib/sm2';
 import {
   createUuid,
+  DeletionTombstoneMap,
+  ensureUuid,
   getTodayDateString,
   loadCardsFallbackIdb,
   loadCardsSync,
+  loadDeletedTombstonesFallbackIdb,
+  loadDeletedTombstonesSync,
   loadSettingsSync,
   mergeCards,
   normalizeCard,
   normalizeGeminiModel,
+  pruneConfirmedTombstones,
   requestPersistentStorage,
   saveCardsLocal,
+  saveDeletedTombstones,
   saveSettingsLocal,
   updateStreakOnReview,
 } from './lib/storage';
 import {
-  deleteCloudCard,
+  deleteCloudCards,
   fetchCloudCards,
   fetchCloudSettings,
   getSupabaseClient,
@@ -47,7 +53,9 @@ export function App() {
 
   const cardsRef = useRef<Card[]>(cards);
   const settingsRef = useRef<UserSettings>(settings);
+  const tombstonesRef = useRef<DeletionTombstoneMap>(loadDeletedTombstonesSync());
   const syncInFlightRef = useRef(false);
+  const pendingResyncUserRef = useRef<User | null>(null);
 
   cardsRef.current = cards;
   settingsRef.current = settings;
@@ -89,15 +97,22 @@ export function App() {
     }
   }, [notify]);
 
-  // Request persistent storage & recover from IndexedDB if localStorage was cleared
+  // Request persistent storage & recover cards/tombstones from IndexedDB if localStorage was cleared
   useEffect(() => {
     requestPersistentStorage();
-    void loadCardsFallbackIdb().then((recovered) => {
-      if (recovered.length > 0 && cardsRef.current.length === 0) {
-        cardsRef.current = recovered;
-        setCards(recovered);
+    void Promise.all([loadCardsFallbackIdb(), loadDeletedTombstonesFallbackIdb()]).then(
+      ([recoveredCards, recoveredTombstones]) => {
+        if (Object.keys(recoveredTombstones).length > 0) {
+          tombstonesRef.current = { ...recoveredTombstones, ...tombstonesRef.current };
+          saveDeletedTombstones(tombstonesRef.current);
+        }
+        if (cardsRef.current.length === 0 && recoveredCards.length > 0) {
+          const filtered = mergeCards(recoveredCards, [], tombstonesRef.current);
+          cardsRef.current = filtered;
+          setCards(filtered);
+        }
       }
-    });
+    );
   }, []);
 
   const formatSyncError = (err: unknown): string => {
@@ -134,24 +149,76 @@ export function App() {
 
   const syncWithCloud = useCallback(
     async (signedInUser: User) => {
-      if (syncInFlightRef.current) return;
+      if (syncInFlightRef.current) {
+        pendingResyncUserRef.current = signedInUser;
+        return;
+      }
       syncInFlightRef.current = true;
       setSyncState('syncing');
       setSyncError(null);
       try {
+        // 1. Flush any pending local deletions to Supabase BEFORE fetching cloud cards
+        const pendingDeleteIds = Object.entries(tombstonesRef.current)
+          .filter(([, entry]) => !entry.cloudDeleted)
+          .map(([id]) => id);
+        if (pendingDeleteIds.length > 0) {
+          await deleteCloudCards(signedInUser, pendingDeleteIds);
+          const nextTombs: DeletionTombstoneMap = { ...tombstonesRef.current };
+          for (const id of pendingDeleteIds) {
+            if (nextTombs[id]) {
+              nextTombs[id] = { ...nextTombs[id], cloudDeleted: true };
+            }
+          }
+          tombstonesRef.current = nextTombs;
+          saveDeletedTombstones(nextTombs);
+        }
+
+        // 2. Fetch cloud cards & settings
         const [cloudCards, cloudSettings] = await Promise.all([
           fetchCloudCards(signedInUser),
           fetchCloudSettings(signedInUser),
         ]);
 
-        const localCards = cardsRef.current.length > 0 ? cardsRef.current : loadCardsSync();
-        const merged = mergeCards(localCards, cloudCards);
+        // 3. Re-read latest local state & tombstones AFTER await so concurrent deletes/adds are never overwritten
+        const latestTombstones = tombstonesRef.current;
+        const latestLocalCards = cardsRef.current.length > 0 ? cardsRef.current : loadCardsSync();
+
+        // If cloud still returned a card that has an active newer local tombstone, queue re-delete
+        const stillInCloudTombstoneIds: string[] = [];
+        for (const c of cloudCards) {
+          const tomb = latestTombstones[c.id];
+          if (tomb) {
+            const deletedTime = new Date(tomb.deletedAt).getTime() || 0;
+            const cloudTime = new Date(c.updatedAt).getTime() || 0;
+            if (deletedTime >= cloudTime) {
+              stillInCloudTombstoneIds.push(c.id);
+            }
+          }
+        }
+        if (stillInCloudTombstoneIds.length > 0) {
+          await deleteCloudCards(signedInUser, stillInCloudTombstoneIds);
+        }
+
+        const merged = mergeCards(latestLocalCards, cloudCards, latestTombstones);
         cardsRef.current = merged;
         setCards(merged);
         saveCardsLocal(merged);
 
+        const cloudCardIdSet = new Set(
+          cloudCards.map((c) => c.id).filter((id) => !stillInCloudTombstoneIds.includes(id))
+        );
+        const prunedTombstones = pruneConfirmedTombstones(latestTombstones, cloudCardIdSet);
+        tombstonesRef.current = prunedTombstones;
+        saveDeletedTombstones(prunedTombstones);
+
         const cloudMap = new Map(cloudCards.map((c) => [c.id, c]));
         const toPush = merged.filter((c) => {
+          const tomb = prunedTombstones[c.id];
+          if (tomb) {
+            const deletedTime = new Date(tomb.deletedAt).getTime() || 0;
+            const cardTime = new Date(c.updatedAt).getTime() || 0;
+            if (deletedTime >= cardTime) return false;
+          }
           const existing = cloudMap.get(c.id);
           if (!existing) return true;
           return new Date(c.updatedAt).getTime() > new Date(existing.updatedAt).getTime();
@@ -188,6 +255,11 @@ export function App() {
         handleCloudSyncError(err, true);
       } finally {
         syncInFlightRef.current = false;
+        const queuedUser = pendingResyncUserRef.current;
+        pendingResyncUserRef.current = null;
+        if (queuedUser) {
+          void syncWithCloud(queuedUser);
+        }
       }
     },
     [handleCloudSyncError]
@@ -224,8 +296,17 @@ export function App() {
   const syncChangedCards = useCallback(
     (changedCards: Card[]) => {
       if (!user || changedCards.length === 0) return;
+      const safeToUpload = changedCards.filter((c) => {
+        const tomb = tombstonesRef.current[c.id];
+        if (!tomb) return true;
+        const deletedTime = new Date(tomb.deletedAt).getTime() || 0;
+        const cardTime = new Date(c.updatedAt).getTime() || 0;
+        return cardTime > deletedTime;
+      });
+      if (safeToUpload.length === 0) return;
+
       setSyncState('syncing');
-      upsertCloudCards(user, changedCards)
+      upsertCloudCards(user, safeToUpload)
         .then(() => {
           setSyncState('synced');
           setSyncError(null);
@@ -313,8 +394,31 @@ export function App() {
     (newCards: Card[]) => {
       if (newCards.length === 0) return;
       const normalized = newCards.map(normalizeCard);
-      const nextCards = [...normalized, ...cardsRef.current];
-      commitCards(nextCards, normalized);
+      const nextTombs = { ...tombstonesRef.current };
+      let changedTombs = false;
+      for (const c of normalized) {
+        if (nextTombs[c.id]) {
+          delete nextTombs[c.id];
+          changedTombs = true;
+        }
+      }
+      if (changedTombs) {
+        tombstonesRef.current = nextTombs;
+        saveDeletedTombstones(nextTombs);
+      }
+
+      const existingIds = new Set(cardsRef.current.map((c) => c.id));
+      const dedupedNew: Card[] = [];
+      for (const c of normalized) {
+        if (!existingIds.has(c.id)) {
+          existingIds.add(c.id);
+          dedupedNew.push(c);
+        }
+      }
+      if (dedupedNew.length === 0) return;
+
+      const nextCards = [...dedupedNew, ...cardsRef.current];
+      commitCards(nextCards, dedupedNew);
     },
     [commitCards]
   );
@@ -366,25 +470,57 @@ export function App() {
     [commitCards, notify]
   );
 
-  const handleDeleteCard = useCallback(
-    (cardId: string) => {
-      const nextCards = cardsRef.current.filter((c) => c.id !== cardId);
+  const handleDeleteCards = useCallback(
+    (cardIds: string[]) => {
+      if (cardIds.length === 0) return;
+      const normalizedIds = Array.from(new Set(cardIds.map((id) => ensureUuid(id))));
+      const idSet = new Set(normalizedIds);
+      const deletedAt = new Date().toISOString();
+
+      const nextTombs: DeletionTombstoneMap = { ...tombstonesRef.current };
+      for (const id of normalizedIds) {
+        nextTombs[id] = { deletedAt, cloudDeleted: false };
+      }
+      tombstonesRef.current = nextTombs;
+      saveDeletedTombstones(nextTombs);
+
+      const nextCards = cardsRef.current.filter((c) => !idSet.has(c.id));
       cardsRef.current = nextCards;
       setCards(nextCards);
       saveCardsLocal(nextCards);
 
       if (user) {
         setSyncState('syncing');
-        deleteCloudCard(user, cardId)
+        deleteCloudCards(user, normalizedIds)
           .then(() => {
+            const confirmedTombs: DeletionTombstoneMap = { ...tombstonesRef.current };
+            for (const id of normalizedIds) {
+              if (confirmedTombs[id] && confirmedTombs[id].deletedAt === deletedAt) {
+                confirmedTombs[id] = { ...confirmedTombs[id], cloudDeleted: true };
+              }
+            }
+            tombstonesRef.current = confirmedTombs;
+            saveDeletedTombstones(confirmedTombs);
             setSyncState('synced');
             setSyncError(null);
           })
           .catch((err) => handleCloudSyncError(err, true));
       }
-      notify('info', 'Karta o‘chirildi.');
+      notify(
+        'info',
+        normalizedIds.length === 1
+          ? 'Karta o‘chirildi.'
+          : `${normalizedIds.length} ta karta o‘chirildi.`
+      );
     },
     [user, notify, handleCloudSyncError]
+  );
+
+  const handleDeleteCard = useCallback(
+    (cardId: string) => {
+      handleDeleteCards([cardId]);
+    },
+    [handleDeleteCards]
   );
 
   const handleResetAllProgress = useCallback(() => {
@@ -406,15 +542,29 @@ export function App() {
 
   const handleImportCards = useCallback(
     (imported: Card[]) => {
+      const nowIso = new Date().toISOString();
       const normalized = imported.map((c) =>
         normalizeCard({
           ...c,
-          id: c.id || createUuid(),
-          updatedAt: c.updatedAt || new Date().toISOString(),
-          createdAt: c.createdAt || new Date().toISOString(),
+          id: ensureUuid(c.id || createUuid()),
+          updatedAt: c.updatedAt || nowIso,
+          createdAt: c.createdAt || nowIso,
         })
       );
-      const merged = mergeCards(normalized, cardsRef.current);
+      const nextTombs = { ...tombstonesRef.current };
+      let changedTombs = false;
+      for (const c of normalized) {
+        if (nextTombs[c.id]) {
+          delete nextTombs[c.id];
+          changedTombs = true;
+        }
+      }
+      if (changedTombs) {
+        tombstonesRef.current = nextTombs;
+        saveDeletedTombstones(nextTombs);
+      }
+
+      const merged = mergeCards(normalized, cardsRef.current, tombstonesRef.current);
       commitCards(merged, normalized);
     },
     [commitCards]
@@ -523,6 +673,7 @@ export function App() {
             onBulkUpdateCards={handleBulkUpdateCards}
             onResetCard={handleResetCard}
             onDeleteCard={handleDeleteCard}
+            onDeleteCards={handleDeleteCards}
             onResetAllProgress={handleResetAllProgress}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}

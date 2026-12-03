@@ -1,6 +1,12 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { Card, UserSettings } from '../types';
-import { encodeExamplesToStorage, getCardExamples, normalizeCard } from './storage';
+import {
+  encodeExamplesToStorage,
+  ensureUuid,
+  getCardExamples,
+  isValidUuid,
+  normalizeCard,
+} from './storage';
 
 const SUPABASE_CONFIG_KEY = 'yapon_anki_supabase_override';
 
@@ -137,27 +143,28 @@ interface DbSettingsRow {
 }
 
 function toDbCard(card: Card, userId: string): DbCardRow {
-  const examples = getCardExamples(card);
+  const normalized = normalizeCard(card);
+  const examples = getCardExamples(normalized);
   const serializedExamples = encodeExamplesToStorage(examples);
   return {
-    id: card.id,
+    id: ensureUuid(normalized.id),
     user_id: userId,
-    kanji: card.kanji,
-    reading: card.reading,
-    meaning: card.meaning,
-    mnemonic: card.mnemonic,
-    note: card.note,
-    compounds: serializedExamples.length > 0 ? serializedExamples : card.compounds || [],
-    deck: card.deck || 'Umumiy',
-    status: card.status,
-    interval: card.interval,
-    ease_factor: card.easeFactor,
-    repetitions: card.repetitions,
-    lapses: card.lapses,
-    next_review: card.nextReview,
-    last_reviewed: card.lastReviewed,
-    created_at: card.createdAt,
-    updated_at: card.updatedAt,
+    kanji: normalized.kanji,
+    reading: normalized.reading,
+    meaning: normalized.meaning,
+    mnemonic: normalized.mnemonic,
+    note: normalized.note,
+    compounds: serializedExamples.length > 0 ? serializedExamples : normalized.compounds || [],
+    deck: normalized.deck || 'Umumiy',
+    status: normalized.status,
+    interval: normalized.interval,
+    ease_factor: normalized.easeFactor,
+    repetitions: normalized.repetitions,
+    lapses: normalized.lapses,
+    next_review: normalized.nextReview,
+    last_reviewed: normalized.lastReviewed,
+    created_at: normalized.createdAt,
+    updated_at: normalized.updatedAt,
   };
 }
 
@@ -187,21 +194,40 @@ export async function fetchCloudCards(user: User): Promise<Card[]> {
   const client = getSupabaseClient();
   if (!client) return [];
 
-  const { data, error } = await client
-    .from('cards')
-    .select('*')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false });
+  const pageSize = 1000;
+  const allRows: DbCardRow[] = [];
+  let offset = 0;
 
-  if (error) throw error;
-  return (data as DbCardRow[]).map(fromDbCard);
+  while (true) {
+    const { data, error } = await client
+      .from('cards')
+      .select('*')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) throw error;
+    const rows = (data as DbCardRow[]) || [];
+    allRows.push(...rows);
+    if (rows.length < pageSize) break;
+    offset += pageSize;
+  }
+
+  return allRows.map(fromDbCard);
 }
 
 export async function upsertCloudCards(user: User, cards: Card[]): Promise<void> {
   const client = getSupabaseClient();
   if (!client || cards.length === 0) return;
 
-  const rows = cards.map((c) => toDbCard(c, user.id));
+  const deduped = new Map<string, DbCardRow>();
+  for (const card of cards) {
+    const row = toDbCard(card, user.id);
+    if (isValidUuid(row.id)) {
+      deduped.set(row.id, row);
+    }
+  }
+  const rows = Array.from(deduped.values());
   for (let i = 0; i < rows.length; i += 100) {
     const chunk = rows.slice(i, i + 100);
     const { error } = await client.from('cards').upsert(chunk, { onConflict: 'id' });
@@ -209,16 +235,26 @@ export async function upsertCloudCards(user: User, cards: Card[]): Promise<void>
   }
 }
 
-export async function deleteCloudCard(user: User, cardId: string): Promise<void> {
+export async function deleteCloudCards(user: User, cardIds: string[]): Promise<void> {
   const client = getSupabaseClient();
-  if (!client) return;
+  if (!client || cardIds.length === 0) return;
 
-  const { error } = await client
-    .from('cards')
-    .delete()
-    .eq('user_id', user.id)
-    .eq('id', cardId);
-  if (error) throw error;
+  const validIds = Array.from(
+    new Set(cardIds.map((id) => ensureUuid(id)).filter((id) => isValidUuid(id)))
+  );
+  for (let i = 0; i < validIds.length; i += 100) {
+    const chunk = validIds.slice(i, i + 100);
+    const { error } = await client
+      .from('cards')
+      .delete()
+      .eq('user_id', user.id)
+      .in('id', chunk);
+    if (error) throw error;
+  }
+}
+
+export async function deleteCloudCard(user: User, cardId: string): Promise<void> {
+  await deleteCloudCards(user, [cardId]);
 }
 
 export async function fetchCloudSettings(user: User): Promise<Partial<UserSettings> | null> {

@@ -47,6 +47,7 @@ export function AddWordsTab({
   // Clean Unified AI Creator state
   const [batchInput, setBatchInput] = useState('');
   const [batchDeck, setBatchDeck] = useState(() => existingDecks[0] || 'Asosiy');
+  const batchDeckDirtyRef = useRef(false);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 });
@@ -65,7 +66,26 @@ export function AddWordsTab({
   const [exampleReading, setExampleReading] = useState('');
   const [exampleUz, setExampleUz] = useState('');
   const [singleDeck, setSingleDeck] = useState(() => existingDecks[0] || 'Asosiy');
+  const singleDeckDirtyRef = useRef(false);
   const [isSingleGenerating, setIsSingleGenerating] = useState(false);
+
+  useEffect(() => {
+    if (existingDecks.length > 0) {
+      if (!batchDeckDirtyRef.current && batchDeck === 'Asosiy') {
+        setBatchDeck(existingDecks[0]);
+      }
+      if (!singleDeckDirtyRef.current && singleDeck === 'Asosiy') {
+        setSingleDeck(existingDecks[0]);
+      }
+    }
+  }, [existingDecks, batchDeck, singleDeck]);
+
+  const extractLookupKey = (raw: string) =>
+    raw
+      .replace(/[（(][^()（）]*[)）]/g, '')
+      .split(/\s*[|\-—:]\s*/)[0]
+      .replace(/\s+/g, '')
+      .trim();
 
   const parsedStats = useMemo(() => {
     const parsedWords = batchInput
@@ -73,13 +93,15 @@ export function AddWordsTab({
       .flatMap((segment) => {
         const cleaned = segment.replace(/^\d+[.)\-•\s]+/, '').trim();
         if (!cleaned) return [];
-        if (/[()]/.test(cleaned)) return [cleaned];
+        if (/[()（）|\-—:]/.test(cleaned)) return [cleaned];
         return cleaned.split(/\s+/).filter(Boolean);
       });
 
     const unique = Array.from(new Set(parsedWords));
-    const existingSet = new Set(existingCards.map((c) => c.kanji.trim()));
-    const fresh = skipDuplicates ? unique.filter((w) => !existingSet.has(w)) : unique;
+    const existingSet = new Set(existingCards.map((c) => extractLookupKey(c.kanji)));
+    const fresh = skipDuplicates
+      ? unique.filter((w) => !existingSet.has(extractLookupKey(w)))
+      : unique;
     return {
       totalInput: unique.length,
       freshWords: fresh,
@@ -156,23 +178,20 @@ export function AddWordsTab({
     setIsBatchRunning(true);
     setBatchProgress({ done: 0, total: freshWords.length });
 
-    // Smaller, verified chunk size (6) improves reading & translation accuracy dramatically
-    const CHUNK_SIZE = 6;
+    // Smaller verified chunk size (5) reduces token truncation & timeout risk
+    const CHUNK_SIZE = 5;
     let totalSaved = 0;
     let completedWordsCount = 0;
+    const failedWords: string[] = [];
 
-    try {
-      for (let i = 0; i < freshWords.length; i += CHUNK_SIZE) {
-        if (controller.signal.aborted) {
-          throw new CancelledError();
-        }
-        if (i > 0) {
-          await new Promise((r) => setTimeout(r, 350));
-        }
-
-        const chunk = freshWords.slice(i, i + CHUNK_SIZE);
+    const runChunkWithSplit = async (wordsChunk: string[]): Promise<void> => {
+      if (wordsChunk.length === 0) return;
+      if (controller.signal.aborted) {
+        throw new CancelledError();
+      }
+      try {
         await generateCardsBatchWithGemini(
-          chunk,
+          wordsChunk,
           settings.geminiApiKey,
           settings.geminiModel,
           (receivedItems) => {
@@ -189,22 +208,80 @@ export function AddWordsTab({
             onModelResolved(resolvedModel);
           }
         );
-
-        completedWordsCount += chunk.length;
+        completedWordsCount += wordsChunk.length;
+        setBatchProgress({
+          done: Math.min(freshWords.length, completedWordsCount),
+          total: freshWords.length,
+        });
+      } catch (err) {
+        if (err instanceof CancelledError) {
+          throw err;
+        }
+        // Automatically split failed multi-word chunks instead of failing the entire batch
+        if (wordsChunk.length > 1) {
+          const mid = Math.ceil(wordsChunk.length / 2);
+          setStatusNotice(
+            `${wordsChunk.length} talik guruh bo‘linib qayta urinilmoqda...`
+          );
+          await runChunkWithSplit(wordsChunk.slice(0, mid));
+          await runChunkWithSplit(wordsChunk.slice(mid));
+          return;
+        }
+        // Single-word failure: stop immediately on fatal key/quota errors, otherwise record failed word
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('API kalit') || msg.includes('403') || msg.includes('401')) {
+          throw err;
+        }
+        failedWords.push(wordsChunk[0]);
+        completedWordsCount += 1;
         setBatchProgress({
           done: Math.min(freshWords.length, completedWordsCount),
           total: freshWords.length,
         });
       }
+    };
+
+    try {
+      for (let i = 0; i < freshWords.length; i += CHUNK_SIZE) {
+        if (controller.signal.aborted) {
+          throw new CancelledError();
+        }
+        if (i > 0) {
+          await new Promise((r) => setTimeout(r, 350));
+        }
+
+        const chunk = freshWords.slice(i, i + CHUNK_SIZE);
+        await runChunkWithSplit(chunk);
+      }
 
       setLastAddedCount(totalSaved);
-      onNotify('success', `${totalSaved} ta karta yaratildi va saqlandi!`);
-      setBatchInput('');
+      if (totalSaved > 0 && failedWords.length === 0) {
+        onNotify('success', `${totalSaved} ta karta yaratildi va saqlandi!`);
+        setBatchInput('');
+      } else if (totalSaved > 0 && failedWords.length > 0) {
+        setBatchInput(failedWords.join('\n'));
+        setBatchError(
+          `${totalSaved} ta karta saqlandi, lekin ${failedWords.length} ta so‘zni yaratib bo‘lmadi.`
+        );
+        onNotify(
+          'error',
+          `${totalSaved} ta saqlandi, ${failedWords.length} ta so‘z qoldi.`
+        );
+      } else {
+        setBatchError(
+          'Hech qanday karta yaratilmadi. API kaliti, model yoki so‘zlarni tekshirib qayta urining.'
+        );
+        onNotify('error', 'Hech qanday karta yaratilmadi.');
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Xatolik yuz berdi.';
       setBatchError(msg);
-      if (completedWordsCount > 0 && completedWordsCount < freshWords.length) {
-        setBatchInput(freshWords.slice(completedWordsCount).join('\n'));
+      const remaining =
+        completedWordsCount < freshWords.length
+          ? [...failedWords, ...freshWords.slice(completedWordsCount)]
+          : failedWords;
+      if (remaining.length > 0 && totalSaved > 0) {
+        setBatchInput(remaining.join('\n'));
       }
       if (totalSaved > 0) {
         setLastAddedCount(totalSaved);
@@ -353,7 +430,10 @@ export function AddWordsTab({
             <input
               list="deck-suggestions"
               value={batchDeck}
-              onChange={(e) => setBatchDeck(e.target.value)}
+              onChange={(e) => {
+                batchDeckDirtyRef.current = true;
+                setBatchDeck(e.target.value);
+              }}
               placeholder="Masalan: Asosiy03"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.08] dark:border-white/[0.1] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#007aff]"
             />
@@ -363,7 +443,10 @@ export function AddWordsTab({
                   <button
                     key={d}
                     type="button"
-                    onClick={() => setBatchDeck(d)}
+                    onClick={() => {
+                      batchDeckDirtyRef.current = true;
+                      setBatchDeck(d);
+                    }}
                     className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
                       batchDeck === d
                         ? 'bg-[#007aff]/12 border-[#007aff]/40 text-[#007aff] dark:text-[#409cff]'
@@ -575,7 +658,10 @@ export function AddWordsTab({
               <input
                 list="deck-suggestions"
                 value={singleDeck}
-                onChange={(e) => setSingleDeck(e.target.value)}
+                onChange={(e) => {
+                  singleDeckDirtyRef.current = true;
+                  setSingleDeck(e.target.value);
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.08] dark:border-white/[0.1] text-sm focus:outline-none focus:ring-2 focus:ring-[#007aff]"
               />
             </div>

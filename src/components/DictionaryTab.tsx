@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  CheckSquare,
   ChevronDown,
   Loader2,
   MessageSquareText,
@@ -11,6 +12,7 @@ import {
   Square,
   Trash2,
   Volume2,
+  X,
 } from 'lucide-react';
 import { auditAndFixCardsWithGemini, CancelledError } from '../lib/gemini';
 import { formatIntervalUz } from '../lib/sm2';
@@ -28,6 +30,7 @@ interface DictionaryTabProps {
   onBulkUpdateCards: (updated: Card[]) => void;
   onResetCard: (cardId: string) => void;
   onDeleteCard: (cardId: string) => void;
+  onDeleteCards?: (cardIds: string[]) => void;
   onResetAllProgress: () => void;
   onGoAdd: () => void;
   onOpenSettings: () => void;
@@ -54,6 +57,7 @@ export function DictionaryTab({
   onBulkUpdateCards,
   onResetCard,
   onDeleteCard,
+  onDeleteCards,
   onResetAllProgress,
   onGoAdd,
   onOpenSettings,
@@ -69,6 +73,9 @@ export function DictionaryTab({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingCard, setEditingCard] = useState<Card | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
   // Batch AI Audit & Natural Sentence Upgrade state
   const [isAuditing, setIsAuditing] = useState(false);
@@ -80,11 +87,14 @@ export function DictionaryTab({
     return ['Barchasi', ...unique];
   }, [cards]);
 
+  const effectiveDeckFilter = decks.includes(deckFilter) ? deckFilter : 'Barchasi';
+
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = cards.filter((c) => {
       if (statusFilter !== 'all' && c.status !== statusFilter) return false;
-      if (deckFilter !== 'Barchasi' && (c.deck || 'Umumiy') !== deckFilter) return false;
+      if (effectiveDeckFilter !== 'Barchasi' && (c.deck || 'Umumiy') !== effectiveDeckFilter)
+        return false;
       if (!q) return true;
       const examplesText = getCardExamples(c)
         .map((e) => `${e.ja} ${e.uz}`)
@@ -110,7 +120,7 @@ export function DictionaryTab({
     return [...list].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
-  }, [cards, query, statusFilter, deckFilter, sortBy]);
+  }, [cards, query, statusFilter, effectiveDeckFilter, sortBy]);
 
   const cardsWithoutNaturalExamples = useMemo(
     () => filteredCards.filter((c) => getCardExamples(c).length === 0),
@@ -201,7 +211,7 @@ export function DictionaryTab({
 
         <div className="flex flex-wrap items-center gap-2">
           <select
-            value={deckFilter}
+            value={effectiveDeckFilter}
             onChange={(e) => setDeckFilter(e.target.value)}
             className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
           >
@@ -248,6 +258,28 @@ export function DictionaryTab({
               </button>
             )}
 
+            {!isAuditing && filteredCards.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isSelecting) {
+                    setIsSelecting(false);
+                    setSelectedIds(new Set());
+                  } else {
+                    setIsSelecting(true);
+                  }
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
+                  isSelecting
+                    ? 'bg-[#007aff]/12 border-[#007aff]/40 text-[#007aff] dark:text-[#409cff]'
+                    : 'bg-white dark:bg-[#181b22] border-black/[0.08] dark:border-white/[0.09] hover:border-[#007aff]/40'
+                }`}
+              >
+                <CheckSquare className="w-3.5 h-3.5" />
+                {isSelecting ? 'Bekor qilish' : 'Tanlash'}
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setConfirmResetAll(true)}
@@ -258,6 +290,57 @@ export function DictionaryTab({
           </div>
         </div>
       </div>
+
+      {/* Multi-select Bulk Delete Bar */}
+      {isSelecting && (
+        <div className="p-3 rounded-xl bg-white dark:bg-[#181b22] border border-[#007aff]/30 flex flex-wrap items-center justify-between gap-2 shadow-sm animate-pop-in">
+          <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                const visibleIds = filteredCards.map((c) => c.id);
+                const allSelected =
+                  visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id));
+                if (allSelected) {
+                  setSelectedIds(new Set());
+                } else {
+                  setSelectedIds(new Set(visibleIds));
+                }
+              }}
+              className="px-2.5 py-1 rounded-lg bg-[#f2f2f7] dark:bg-white/[0.07] font-semibold hover:bg-black/[0.06] dark:hover:bg-white/[0.12]"
+            >
+              {filteredCards.length > 0 && filteredCards.every((c) => selectedIds.has(c.id))
+                ? 'Tanlovni tozalash'
+                : `Barchasini tanlash (${filteredCards.length})`}
+            </button>
+            <span className="font-semibold text-[#6e6e73] dark:text-[#9898a6] tabular-nums">
+              Tanlandi: <strong className="text-[#1d1d1f] dark:text-white">{selectedIds.size}</strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={selectedIds.size === 0}
+              onClick={() => setConfirmBulkDelete(true)}
+              className="px-3 py-1.5 rounded-lg bg-[#ff3b30] hover:bg-[#e03228] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              O‘chirish ({selectedIds.size})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setIsSelecting(false);
+                setSelectedIds(new Set());
+              }}
+              className="w-7 h-7 rounded-lg bg-black/[0.05] dark:bg-white/[0.08] flex items-center justify-center"
+              aria-label="Yopish"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Audit Progress Banner */}
       {isAuditing && (
@@ -329,12 +412,38 @@ export function DictionaryTab({
               <div key={card.id} className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
                 <div
                   onClick={() => {
+                    if (isSelecting) {
+                      setSelectedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(card.id)) next.delete(card.id);
+                        else next.add(card.id);
+                        return next;
+                      });
+                      return;
+                    }
                     const sel = window.getSelection()?.toString();
                     if (sel && sel.length > 0) return;
                     setExpandedId(isExpanded ? null : card.id);
                   }}
                   className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer"
                 >
+                  {isSelecting && (
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.has(card.id)}
+                      onChange={() => {
+                        setSelectedIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(card.id)) next.delete(card.id);
+                          else next.add(card.id);
+                          return next;
+                        });
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-4 h-4 accent-[#007aff] shrink-0 rounded cursor-pointer"
+                      aria-label={`${card.kanji} tanlash`}
+                    />
+                  )}
                   <div className="min-w-0 flex-1 select-text">
                     <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="font-jp font-bold text-xl">{card.kanji}</span>
@@ -507,6 +616,55 @@ export function DictionaryTab({
           onModelResolved={onModelResolved}
           onClose={() => setEditingCard(null)}
         />
+      )}
+
+      {/* Confirm Bulk Delete Modal */}
+      {confirmBulkDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 mac-glass p-4"
+          onClick={() => setConfirmBulkDelete(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-sm rounded-2xl bg-white dark:bg-[#1c1f27] border border-black/10 dark:border-white/12 p-6 shadow-2xl"
+          >
+            <div className="w-11 h-11 rounded-xl bg-[#ff453a]/15 text-[#ff3b30] dark:text-[#ff453a] flex items-center justify-center mb-4">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <h3 className="font-bold text-lg mb-1.5">
+              {selectedIds.size} ta kartani o‘chirish?
+            </h3>
+            <p className="text-sm text-[#6e6e73] dark:text-[#9898a6] mb-5">
+              Tanlangan kartalar mahalliy xotiradan va bulutdan butunlay o‘chiriladi.
+            </p>
+            <div className="flex gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmBulkDelete(false)}
+                className="flex-1 py-2.5 rounded-xl bg-black/6 dark:bg-white/10 font-semibold text-sm"
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const idsToDelete = Array.from(selectedIds);
+                  if (onDeleteCards) {
+                    onDeleteCards(idsToDelete);
+                  } else {
+                    idsToDelete.forEach((id) => onDeleteCard(id));
+                  }
+                  setSelectedIds(new Set());
+                  setIsSelecting(false);
+                  setConfirmBulkDelete(false);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-[#ff3b30] hover:bg-[#e03228] text-white font-semibold text-sm"
+              >
+                Ha, o‘chirish
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Confirm Reset All Modal */}

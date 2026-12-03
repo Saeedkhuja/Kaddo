@@ -142,23 +142,63 @@ function normalizeCardItem(item: Record<string, unknown>): GeneratedCardData {
 function buildGenerationConfig(activeModel: string, includeThinkingConfig: boolean) {
   const base: Record<string, unknown> = {
     temperature: 0.15,
+    maxOutputTokens: 8192,
     responseMimeType: 'application/json',
     responseSchema: BATCH_RESPONSE_SCHEMA,
   };
 
   if (includeThinkingConfig) {
     const m = activeModel.toLowerCase();
-    // Keep non-zero thinking so irregular readings & exact Uzbek translations are verified
-    if (m.includes('flash-lite')) {
+    // Check 2.5 BEFORE flash-lite so gemini-2.5-flash-lite uses thinkingBudget (not Gemini-3 thinkingLevel)
+    if (m.includes('2.5')) {
+      base.thinkingConfig = { thinkingBudget: m.includes('flash-lite') ? 0 : 512 };
+    } else if (m.includes('flash-lite')) {
       base.thinkingConfig = { thinkingLevel: 'low' };
     } else if (m.includes('3.8-flash') || m.includes('3.7-flash') || m.includes('gemini-3')) {
-      base.thinkingConfig = { thinkingLevel: 'medium' };
-    } else if (m.includes('2.5')) {
-      base.thinkingConfig = { thinkingBudget: 1024 };
+      base.thinkingConfig = { thinkingLevel: 'low' };
     }
   }
 
   return base;
+}
+
+function extractResponseText(json: Record<string, unknown>): string {
+  const candidates = Array.isArray(json?.candidates) ? json.candidates : [];
+  const first = candidates[0] as { content?: { parts?: unknown[] } } | undefined;
+  const parts = Array.isArray(first?.content?.parts)
+    ? (first.content.parts as Array<{ text?: unknown; thought?: unknown }>)
+    : [];
+
+  // Gemini 2.5 / 3 with thinking enabled places reasoning in parts with `thought: true`.
+  // Pick the last non-thought text part so thinking prose is never parsed as JSON.
+  const nonThought = [...parts]
+    .reverse()
+    .find((p) => p && !p.thought && typeof p.text === 'string' && p.text.trim().length > 0);
+  if (nonThought && typeof nonThought.text === 'string') {
+    return nonThought.text;
+  }
+
+  const anyText = parts.find((p) => p && typeof p.text === 'string' && p.text.trim().length > 0);
+  return typeof anyText?.text === 'string' ? anyText.text : '';
+}
+
+function parseJsonArraySafe(rawText: string): unknown {
+  const trimmed = rawText.trim();
+  const stripped = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(stripped);
+  } catch {
+    const start = stripped.indexOf('[');
+    const end = stripped.lastIndexOf(']');
+    if (start !== -1 && end > start) {
+      return JSON.parse(stripped.slice(start, end + 1));
+    }
+    throw new Error('JSON parse failed');
+  }
 }
 
 /**
@@ -255,7 +295,7 @@ async function callGeminiBatchEndpoint(
     )}:generateContent?key=${encodeURIComponent(key)}`;
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort('timeout'), 45000);
+    const timeoutId = setTimeout(() => controller.abort('timeout'), 65000);
     const onExternalAbort = () => controller.abort('cancelled');
     externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
 
@@ -286,6 +326,8 @@ async function callGeminiBatchEndpoint(
         throw new CancelledError();
       }
       if (attempt < maxAttempts) {
+        // Disable thinking on timeout retries so response returns quickly
+        useThinkingConfig = false;
         const waitSec = retryDelaysSec[attempt - 1] ?? 10;
         onRetryNotice?.(
           `Aloqa sekinlashdi, ${waitSec} soniyadan keyin qayta urinilmoqda (${attempt}/${maxAttempts - 1})...`
@@ -294,7 +336,7 @@ async function callGeminiBatchEndpoint(
         continue;
       }
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Gemini javobi 45 soniyada kelmadi. Internetni tekshirib qayta urining.');
+        throw new Error('Gemini javobi 65 soniyada kelmadi. Internetni tekshirib qayta urining.');
       }
       throw new Error('Tarmoq xatoligi: Internet aloqasini tekshiring.');
     } finally {
@@ -323,11 +365,7 @@ async function callGeminiBatchEndpoint(
         }
       }
 
-      if (
-        res.status === 400 &&
-        useThinkingConfig &&
-        errText.toLowerCase().includes('thinking')
-      ) {
+      if (res.status === 400 && useThinkingConfig) {
         useThinkingConfig = false;
         continue;
       }
@@ -351,10 +389,11 @@ async function callGeminiBatchEndpoint(
       throw new Error(mapGeminiError(res.status, errText));
     }
 
-    const json = await res.json();
-    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText || typeof rawText !== 'string') {
+    const json = (await res.json()) as Record<string, unknown>;
+    const rawText = extractResponseText(json);
+    if (!rawText) {
       if (attempt < maxAttempts) {
+        useThinkingConfig = false;
         onRetryNotice?.('Bo‘sh javob keldi, qayta urinilmoqda...');
         await sleep(2000, externalSignal);
         continue;
@@ -364,9 +403,10 @@ async function callGeminiBatchEndpoint(
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(rawText);
+      parsed = parseJsonArraySafe(rawText);
     } catch {
       if (attempt < maxAttempts) {
+        useThinkingConfig = false;
         onRetryNotice?.('Format xatosi, qayta urinilmoqda...');
         await sleep(2000, externalSignal);
         continue;
@@ -374,16 +414,25 @@ async function callGeminiBatchEndpoint(
       throw new Error('Gemini JSON formatini o‘qib bo‘lmadi. Qayta urinib ko‘ring.');
     }
 
-    if (!Array.isArray(parsed)) {
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object'
+        ? [parsed]
+        : null;
+    if (!list) {
       throw new Error('Gemini kutilmagan formatda javob qaytardi.');
     }
 
-    return parsed
+    return list
       .map((item) => normalizeCardItem(item as Record<string, unknown>))
       .filter((c) => Boolean(c.kanji));
   }
 
   throw new Error('Gemini serveri band. Birozdan so‘ng qayta urinib ko‘ring.');
+}
+
+function normalizeWordKey(word: string): string {
+  return word.replace(/\s+/g, '').replace(/[（(].*[)）]/g, '').trim();
 }
 
 export async function generateCardsBatchWithGemini(
@@ -409,7 +458,38 @@ export async function generateCardsBatchWithGemini(
     onModelResolved
   );
 
-  onCardsReceived?.(cards);
+  if (cards.length > 0) {
+    onCardsReceived?.(cards);
+  }
+
+  // If Gemini dropped some words from a multi-word chunk, automatically fetch the missing ones
+  if (words.length > 1 && cards.length < words.length) {
+    const receivedKeys = new Set(cards.map((c) => normalizeWordKey(c.kanji)));
+    const missing = words.filter((w) => !receivedKeys.has(normalizeWordKey(w)));
+    if (missing.length > 0 && missing.length < words.length) {
+      onRetryNotice?.(`${missing.length} ta qolib ketgan so‘z alohida to‘ldirilmoqda...`);
+      const retryPrompt = `Quyidagi ${missing.length} ta yaponcha so‘z uchun Anki kartalari yarat:\n${missing
+        .map((w, i) => `${i + 1}. ${w}`)
+        .join('\n')}`;
+      try {
+        const extra = await callGeminiBatchEndpoint(
+          retryPrompt,
+          apiKey,
+          model,
+          onRetryNotice,
+          externalSignal,
+          onModelResolved
+        );
+        if (extra.length > 0) {
+          cards.push(...extra);
+          onCardsReceived?.(extra);
+        }
+      } catch {
+        // Keep whatever already succeeded without failing the whole batch
+      }
+    }
+  }
+
   return cards;
 }
 
