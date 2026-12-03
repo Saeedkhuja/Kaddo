@@ -1,4 +1,4 @@
-import { GeminiModel, StorySentence, StoryStyle } from '../types';
+import { Card, ExampleSentence, GeminiModel } from '../types';
 import { DEFAULT_GEMINI_MODEL } from './storage';
 
 export interface GeneratedCardData {
@@ -7,7 +7,7 @@ export interface GeneratedCardData {
   meaning: string;
   mnemonic: string;
   note: string;
-  compounds: string[];
+  examples: ExampleSentence[];
 }
 
 export interface AvailableModelInfo {
@@ -16,13 +16,25 @@ export interface AvailableModelInfo {
 }
 
 export const RECOMMENDED_MODELS: AvailableModelInfo[] = [
-  { id: 'gemini-3.8-flash', displayName: 'gemini-3.8-flash (Eng sifatli va tez)' },
-  { id: 'gemini-3.5-flash-lite', displayName: 'gemini-3.5-flash-lite (Juda tez, yengil)' },
-  { id: 'gemini-3.1-flash-lite', displayName: 'gemini-3.1-flash-lite (Tezkor zaxira)' },
+  { id: 'gemini-3.8-flash', displayName: 'gemini-3.8-flash (Eng aniq va sifatli)' },
+  { id: 'gemini-3.5-flash-lite', displayName: 'gemini-3.5-flash-lite (Juda tez)' },
+  { id: 'gemini-2.5-flash', displayName: 'gemini-2.5-flash (Ishonchli zaxira)' },
 ];
 
-const SYSTEM_INSTRUCTION =
-  "Sen yapon tili o‘qituvchisisan. Berilgan har bir yaponcha so‘z uchun o‘zbek tilida Anki kartasi yarat. Har bir obyektda kanji, reading (faqat hiragana/katakana), meaning (aniq o‘zbekcha tarjima), mnemonic (kanjini radikallarga ajratib, eslab qolish uchun qisqa va jonli o‘zbekcha hikoya), note (o‘xshash yaponcha so‘zlardan farqi yoki ishlatilish o‘rni) va compounds (2–3 ta eng foydali qo‘shma so‘z — So‘z (o‘zbekcha ma’nosi) formatida) bo‘lsin.";
+const SYSTEM_INSTRUCTION = `Sen professional yapon tili lug‘atshunosi va o‘qituvchisisiz. Berilgan har bir yaponcha so‘z uchun o‘zbek tilida xatosiz, ilmiy va amaliy Anki kartasi yarat.
+
+QAT’IY SIFAT VA ANIQLIK QOIDALARI:
+1. "kanji": Foydalanuvchi bergan so‘z shaklini saqla (agar kana kiritilgan bo‘lsa, uning eng ko‘p ishlatiladigan rasmiy kanji shaklini ber; agar kanji berilgan bo‘lsa, o‘zgartirmay aynan o‘zini qoldir).
+2. "reading": FAQAT rasmiy, lug‘aviy hiragana/katakana o‘qilishini yoz (romaji, kanji yoki izoh aralashtirma!). Istisno o‘qilishlar (jukujikun, rendaku, kun'yomi/on'yomi aralashmalari) ni ikki marta tekshir!
+   - Misol xatolardan saqlan: 自由の女神 = "じゆうのめがみ" (❌ "めがしん" EMAS!), 女神 = "めがみ", 大人 = "おとな", 今日 = "きょう", 友達 = "ともだち", 田舎 = "いなか".
+3. "meaning": Yaponcha so‘zning eng aniq, adabiy va tabiiy O‘ZBEKCHA ma’nosini yoz (1–3 ta aniq ma’no). Boshqa so‘z bilan adashtirma va noto‘g‘ri ma’nodosh so‘z qo‘shma!
+   - Misol: 鬼 (おに) = "ajina, iblis, dev" (❌ aslo "diyor" emas!); 自由の女神 = "Ozodlik ma'budasi (Ozodlik haykali)".
+4. "mnemonic": Kanjining haqiqiy tarkibiy qismlari (radikallari) yoki so‘zning haqiqiy ma’no qismlariga tayanib, eslab qolishga yordam beradigan qisqa, mantiqiy o‘zbekcha hikoya yoz. Haqiqiy bo‘lmagan radikallar to‘qima!
+5. "note": So‘z turkumi (masalan: fe'l, な-sifat, ot), uslubi (rasmiy/og‘zaki) yoki o‘xshash yaponcha so‘zlardan muhim farqini 1–2 jumlada yoz.
+6. "exampleJa", "exampleReading", "exampleUz": JUKUGO RO‘YXATI TUZMA! Buning o‘rniga aynan shu kanji/so‘z ishtirok etgan 1 ta TABIIY, kundalik hayotda ishlatiladigan jonli yaponcha gap tuz:
+   - "exampleJa": Tabiiy yaponcha gap (berilgan so‘z albatta qatnashsin).
+   - "exampleReading": Shu gapning to‘liq va aniq hiragana/katakana o‘qilishi (kanji qolmasin).
+   - "exampleUz": Gapning ravon o‘zbekcha tarjimasi.`;
 
 const CARD_SCHEMA = {
   type: 'OBJECT',
@@ -32,12 +44,20 @@ const CARD_SCHEMA = {
     meaning: { type: 'STRING' },
     mnemonic: { type: 'STRING' },
     note: { type: 'STRING' },
-    compounds: {
-      type: 'ARRAY',
-      items: { type: 'STRING' },
-    },
+    exampleJa: { type: 'STRING' },
+    exampleReading: { type: 'STRING' },
+    exampleUz: { type: 'STRING' },
   },
-  required: ['kanji', 'reading', 'meaning', 'mnemonic', 'note', 'compounds'],
+  required: [
+    'kanji',
+    'reading',
+    'meaning',
+    'mnemonic',
+    'note',
+    'exampleJa',
+    'exampleReading',
+    'exampleUz',
+  ],
 };
 
 const BATCH_RESPONSE_SCHEMA = {
@@ -55,19 +75,19 @@ export class CancelledError extends Error {
 function mapGeminiError(status: number, bodyText: string): string {
   const lower = bodyText.toLowerCase();
   if (status === 400 && (lower.includes('api key') || lower.includes('api_key'))) {
-    return 'Gemini API kaliti noto‘g‘ri. ⚙️ Sozlamalar dan tekshiring.';
+    return 'Gemini API kaliti noto‘g‘ri. Sozlamalar dan tekshiring.';
   }
   if (status === 401 || status === 403) {
-    return 'Gemini API kalitiga ruxsat berilmadi. Kalitni ⚙️ Sozlamalar da yangilang.';
+    return 'Gemini API kalitiga ruxsat berilmadi. Kalitni Sozlamalar da yangilang.';
   }
   if (status === 429) {
-    return 'Gemini bepul limiti vaqtincha to‘ldi (429). «Tezkor (12 tadan)» rejimiga o‘ting yoki 1 daqiqa kuting.';
+    return 'Gemini bepul limiti vaqtincha to‘ldi (429). Biroz kuting va qayta urinib ko‘ring.';
   }
   if (status === 500 || status === 502 || status === 503 || status === 504) {
     return `Gemini serveri hozir vaqtincha band (${status}). Bir necha soniyadan so‘ng qayta urinib ko‘ring.`;
   }
   if (status === 404) {
-    return 'Tanlangan Gemini modeli mavjud emas (404). ⚙️ Sozlamalar dan «Modellar ro‘yxatini yangilash» ni bosing.';
+    return 'Tanlangan Gemini modeli mavjud emas (404). Sozlamalar dan «Modellar ro‘yxatini yangilash» ni bosing.';
   }
   return `Gemini API xatoligi (${status}). Internet va API kalitni tekshiring.`;
 }
@@ -92,34 +112,49 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function cleanKanaReading(raw: string): string {
+  // Remove accidental romaji parentheses or extra annotations like "おに (oni)"
+  return raw
+    .replace(/\([^)]*[a-zA-Z]+[^)]*\)/g, '')
+    .replace(/[a-zA-Z]/g, '')
+    .trim();
+}
+
 function normalizeCardItem(item: Record<string, unknown>): GeneratedCardData {
+  const exampleJa = String(item.exampleJa || '').trim();
+  const exampleReading = String(item.exampleReading || '').trim();
+  const exampleUz = String(item.exampleUz || '').trim();
+
+  const examples: ExampleSentence[] = exampleJa
+    ? [{ ja: exampleJa, reading: exampleReading, uz: exampleUz }]
+    : [];
+
   return {
     kanji: String(item.kanji || '').trim(),
-    reading: String(item.reading || '').trim(),
+    reading: cleanKanaReading(String(item.reading || '')),
     meaning: String(item.meaning || '').trim(),
     mnemonic: String(item.mnemonic || '').trim(),
     note: String(item.note || '').trim(),
-    compounds: Array.isArray(item.compounds)
-      ? item.compounds.map((c: unknown) => String(c).trim()).filter(Boolean).slice(0, 4)
-      : [],
+    examples,
   };
 }
 
 function buildGenerationConfig(activeModel: string, includeThinkingConfig: boolean) {
   const base: Record<string, unknown> = {
-    temperature: 0.4,
+    temperature: 0.15,
     responseMimeType: 'application/json',
     responseSchema: BATCH_RESPONSE_SCHEMA,
   };
 
   if (includeThinkingConfig) {
     const m = activeModel.toLowerCase();
+    // Keep non-zero thinking so irregular readings & exact Uzbek translations are verified
     if (m.includes('flash-lite')) {
-      base.thinkingConfig = { thinkingLevel: 'minimal' };
-    } else if (m.includes('3.8-flash') || m.includes('3.7-flash') || m.includes('gemini-3')) {
       base.thinkingConfig = { thinkingLevel: 'low' };
+    } else if (m.includes('3.8-flash') || m.includes('3.7-flash') || m.includes('gemini-3')) {
+      base.thinkingConfig = { thinkingLevel: 'medium' };
     } else if (m.includes('2.5')) {
-      base.thinkingConfig = { thinkingBudget: 0 };
+      base.thinkingConfig = { thinkingBudget: 1024 };
     }
   }
 
@@ -172,12 +207,11 @@ export async function fetchAvailableGeminiModels(
       return { id, displayName: `${id} (${title})` };
     });
 
-  // Sort preferred flash models to the top
   const priorityOrder = [
     'gemini-3.8-flash',
+    'gemini-2.5-flash',
     'gemini-3.5-flash-lite',
     'gemini-3.1-flash-lite',
-    'flash-lite',
     'flash',
   ];
 
@@ -192,24 +226,19 @@ export async function fetchAvailableGeminiModels(
   return filtered.length > 0 ? filtered : RECOMMENDED_MODELS;
 }
 
-export async function generateCardsBatchWithGemini(
-  words: string[],
+async function callGeminiBatchEndpoint(
+  userPrompt: string,
   apiKey: string,
   model: GeminiModel,
-  onCardsReceived?: (cards: GeneratedCardData[]) => void,
   onRetryNotice?: (message: string) => void,
   externalSignal?: AbortSignal,
   onModelResolved?: (resolvedModel: string) => void
 ): Promise<GeneratedCardData[]> {
   const key = apiKey.trim();
   if (!key) {
-    throw new Error('Avval ⚙️ Sozlamalar bo‘limida Gemini API kalitini kiriting.');
-  }
-  if (words.length === 0) {
-    return [];
+    throw new Error('Avval Sozlamalar bo‘limida Gemini API kalitini kiriting.');
   }
 
-  const prompt = `Quyidagi yaponcha so‘z(lar) uchun o‘zbek tilida Anki kartalari yarat: ${words.join(', ')}`;
   let activeModel = (model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
   let useThinkingConfig = true;
   let triedModelDiscovery = false;
@@ -243,7 +272,7 @@ export async function generateCardsBatchWithGemini(
           contents: [
             {
               role: 'user',
-              parts: [{ text: prompt }],
+              parts: [{ text: userPrompt }],
             },
           ],
           generationConfig: buildGenerationConfig(activeModel, useThinkingConfig),
@@ -276,7 +305,6 @@ export async function generateCardsBatchWithGemini(
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
 
-      // Self-heal on 404 by discovering live models from Google API
       if (res.status === 404 && !triedModelDiscovery) {
         triedModelDiscovery = true;
         try {
@@ -291,11 +319,10 @@ export async function generateCardsBatchWithGemini(
             continue;
           }
         } catch {
-          // ignore discovery error and surface original 404
+          // ignore
         }
       }
 
-      // Fallback if thinkingConfig is rejected by a model/endpoint variant
       if (
         res.status === 400 &&
         useThinkingConfig &&
@@ -306,8 +333,8 @@ export async function generateCardsBatchWithGemini(
       }
 
       if (RETRYABLE_STATUSES.has(res.status) && attempt < maxAttempts) {
-        if (res.status === 503 && activeModel !== 'gemini-3.5-flash-lite' && attempt >= 2) {
-          activeModel = 'gemini-3.5-flash-lite';
+        if (res.status === 503 && activeModel !== 'gemini-2.5-flash' && attempt >= 2) {
+          activeModel = 'gemini-2.5-flash';
         }
         const retryAfterHeader = Number(res.headers.get('Retry-After'));
         const waitSec =
@@ -351,15 +378,39 @@ export async function generateCardsBatchWithGemini(
       throw new Error('Gemini kutilmagan formatda javob qaytardi.');
     }
 
-    const cards = parsed
+    return parsed
       .map((item) => normalizeCardItem(item as Record<string, unknown>))
       .filter((c) => Boolean(c.kanji));
-
-    onCardsReceived?.(cards);
-    return cards;
   }
 
   throw new Error('Gemini serveri band. Birozdan so‘ng qayta urinib ko‘ring.');
+}
+
+export async function generateCardsBatchWithGemini(
+  words: string[],
+  apiKey: string,
+  model: GeminiModel,
+  onCardsReceived?: (cards: GeneratedCardData[]) => void,
+  onRetryNotice?: (message: string) => void,
+  externalSignal?: AbortSignal,
+  onModelResolved?: (resolvedModel: string) => void
+): Promise<GeneratedCardData[]> {
+  if (words.length === 0) return [];
+
+  const numberedList = words.map((w, i) => `${i + 1}. ${w}`).join('\n');
+  const prompt = `Quyidagi ${words.length} ta yaponcha so‘z uchun tartibni buzmasdan, har birining o‘qilishi (kana) va o‘zbekcha tarjimasini sinchiklab tekshirib Anki kartalari yarat:\n${numberedList}`;
+
+  const cards = await callGeminiBatchEndpoint(
+    prompt,
+    apiKey,
+    model,
+    onRetryNotice,
+    externalSignal,
+    onModelResolved
+  );
+
+  onCardsReceived?.(cards);
+  return cards;
 }
 
 export async function generateSingleCardWithGemini(
@@ -383,171 +434,86 @@ export async function generateSingleCardWithGemini(
   return results[0];
 }
 
-export interface GeneratedStoryResult {
-  titleJa: string;
-  titleUz: string;
-  sentences: StorySentence[];
-  usedWords: string[];
-}
-
-const STORY_RESPONSE_SCHEMA = {
-  type: 'OBJECT',
-  properties: {
-    titleJa: { type: 'STRING' },
-    titleUz: { type: 'STRING' },
-    usedWords: {
-      type: 'ARRAY',
-      items: { type: 'STRING' },
-    },
-    sentences: {
-      type: 'ARRAY',
-      items: {
-        type: 'OBJECT',
-        properties: {
-          ja: { type: 'STRING' },
-          reading: { type: 'STRING' },
-          uz: { type: 'STRING' },
-        },
-        required: ['ja', 'reading', 'uz'],
-      },
-    },
-  },
-  required: ['titleJa', 'titleUz', 'usedWords', 'sentences'],
-};
-
-export async function generateMiniStoryWithGemini(
-  words: { kanji: string; meaning: string }[],
-  style: StoryStyle,
+/**
+ * Re-verifies existing cards (fixes AI reading/meaning hallucinations & upgrades Jukugo -> natural sentence)
+ * while keeping card IDs and SM-2 progress completely intact.
+ */
+export async function auditAndFixCardsWithGemini(
+  cardsToFix: Card[],
   apiKey: string,
   model: GeminiModel,
+  onBatchFixed?: (updatedBatch: Card[]) => void,
+  onProgress?: (done: number, total: number) => void,
+  externalSignal?: AbortSignal,
   onModelResolved?: (resolvedModel: string) => void
-): Promise<GeneratedStoryResult> {
-  const key = apiKey.trim();
-  if (!key) {
-    throw new Error('Avval ⚙️ Sozlamalar bo‘limida Gemini API kalitini kiriting.');
-  }
-  if (words.length === 0) {
-    throw new Error('Hikoya yaratish uchun lug‘atda kamida 1 ta so‘z bo‘lishi kerak.');
-  }
+): Promise<Card[]> {
+  if (cardsToFix.length === 0) return [];
 
-  const wordListText = words
-    .slice(0, 12)
-    .map((w) => `${w.kanji} (${w.meaning})`)
-    .join(', ');
+  const CHUNK_SIZE = 6;
+  const updatedAll: Card[] = [];
 
-  const styleInstruction =
-    style === 'news'
-      ? "Zamonaviy Yaponiya yoki Tokio hayoti haqida 5–6 ta gapdan iborat qisqa, tushunarli mini-yangilik (NHK Web Easy uslubida) yoz."
-      : "Qiziqarli, jonli va biroz sirli (masalan, tungi Tokio yoki kundalik sarguzasht ruhidagi) 5–6 ta gapdan iborat qisqa mini-hikoya yoz.";
-
-  const systemPrompt =
-    "Sen yapon tili o‘qituvchisisian. Foydalanuvchi yodlayotgan yaponcha so‘zlardan iloji boricha ko‘prog‘ini tabiiy ravishda ishlatib, aynan 5 yoki 6 ta gapdan iborat o‘qishga qulay yaponcha matn tuz. Har bir gap uchun: `ja` (tabiiy yaponcha gap), `reading` (o‘sha gapning to‘liq hiragana/katakana o‘qilishi) va `uz` (aniq o‘zbekcha tarjimasi) ber.";
-
-  const userPrompt = `${styleInstruction}\nIshlatilishi kerak bo‘lgan so‘zlar: ${wordListText}`;
-
-  let activeModel = (model || DEFAULT_GEMINI_MODEL).trim().replace(/^models\//, '');
-  let useThinkingConfig = true;
-  let triedDiscovery = false;
-
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      activeModel
-    )}:generateContent?key=${encodeURIComponent(key)}`;
-
-    const genConfig: Record<string, unknown> = {
-      temperature: 0.7,
-      responseMimeType: 'application/json',
-      responseSchema: STORY_RESPONSE_SCHEMA,
-    };
-
-    if (useThinkingConfig) {
-      const m = activeModel.toLowerCase();
-      if (m.includes('flash-lite')) {
-        genConfig.thinkingConfig = { thinkingLevel: 'minimal' };
-      } else if (m.includes('3.8-flash') || m.includes('3.7-flash') || m.includes('gemini-3')) {
-        genConfig.thinkingConfig = { thinkingLevel: 'low' };
-      } else if (m.includes('2.5')) {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
+  for (let i = 0; i < cardsToFix.length; i += CHUNK_SIZE) {
+    if (externalSignal?.aborted) {
+      throw new CancelledError();
+    }
+    if (i > 0) {
+      await sleep(400, externalSignal);
     }
 
-    let res: Response;
-    try {
-      res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-          generationConfig: genConfig,
-        }),
-      });
-    } catch {
-      if (attempt < 4) {
-        await sleep(2500);
-        continue;
+    const chunk = cardsToFix.slice(i, i + CHUNK_SIZE);
+    const itemsPrompt = chunk
+      .map(
+        (c, idx) =>
+          `${idx + 1}. So‘z: "${c.kanji}" | Hozirgi o‘qilish: "${c.reading}" | Hozirgi tarjima: "${c.meaning}"`
+      )
+      .join('\n');
+
+    const prompt = `Quyidagi mavjud ${chunk.length} ta kartani diqqat bilan audit qil:
+1) Agar o‘qilish (kana) xato bo‘lsa (masalan "じゆうのめがしん" kabi noto‘g‘ri on'yomi/kun'yomi), TO‘G‘RI yaponcha kana o‘qilishiga tuzat!
+2) Agar o‘zbekcha ma’nosi noaniq yoki xato so‘z aralashgan bo‘lsa (masalan "diyor" kabi noto‘g‘ri so‘z), eng aniq o‘zbekcha tarjimaga tuzat!
+3) Jukugo o‘rniga shu so‘z ishlatilgan TABIIY yaponcha gap, to‘liq kana o‘qilishi va o‘zbekcha tarjimasini yoz!
+Tartibni saqla (aynan ${chunk.length} ta obyekt qaytar):
+${itemsPrompt}`;
+
+    const results = await callGeminiBatchEndpoint(
+      prompt,
+      apiKey,
+      model,
+      undefined,
+      externalSignal,
+      onModelResolved
+    );
+
+    const nowIso = new Date().toISOString();
+    const mergedBatch: Card[] = [];
+
+    chunk.forEach((orig, idx) => {
+      const matched =
+        results.find((r) => r.kanji === orig.kanji) || results[idx];
+      if (matched) {
+        mergedBatch.push({
+          ...orig,
+          kanji: orig.kanji, // preserve user's headword
+          reading: matched.reading || orig.reading,
+          meaning: matched.meaning || orig.meaning,
+          mnemonic: matched.mnemonic || orig.mnemonic,
+          note: matched.note || orig.note,
+          examples: matched.examples,
+          compounds: matched.examples.map(
+            (ex) => `EX|${JSON.stringify(ex)}`
+          ),
+          updatedAt: nowIso,
+        });
       }
-      throw new Error('Tarmoq xatoligi: Internet aloqasini tekshiring.');
+    });
+
+    if (mergedBatch.length > 0) {
+      updatedAll.push(...mergedBatch);
+      onBatchFixed?.(mergedBatch);
     }
 
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      if (res.status === 404 && !triedDiscovery) {
-        triedDiscovery = true;
-        try {
-          const live = await fetchAvailableGeminiModels(key);
-          const candidate = live.find((m) => m.id !== activeModel)?.id || live[0]?.id;
-          if (candidate && candidate !== activeModel) {
-            activeModel = candidate;
-            useThinkingConfig = true;
-            onModelResolved?.(candidate);
-            continue;
-          }
-        } catch {
-          // ignore
-        }
-      }
-      if (res.status === 400 && useThinkingConfig && errText.toLowerCase().includes('thinking')) {
-        useThinkingConfig = false;
-        continue;
-      }
-      if (RETRYABLE_STATUSES.has(res.status) && attempt < 4) {
-        await sleep(attempt * 3000);
-        continue;
-      }
-      throw new Error(mapGeminiError(res.status, errText));
-    }
-
-    const json = await res.json();
-    const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!rawText) {
-      throw new Error('Gemini bo‘sh javob qaytardi. Qayta urinib ko‘ring.');
-    }
-
-    const parsed = JSON.parse(rawText) as Partial<GeneratedStoryResult>;
-    const sentences = Array.isArray(parsed.sentences)
-      ? parsed.sentences
-          .map((s) => ({
-            ja: String(s.ja || '').trim(),
-            reading: String(s.reading || '').trim(),
-            uz: String(s.uz || '').trim(),
-          }))
-          .filter((s) => s.ja)
-      : [];
-
-    if (sentences.length === 0) {
-      throw new Error('Hikoya gaplari yaratilmadi. Qayta urining.');
-    }
-
-    return {
-      titleJa: String(parsed.titleJa || '今日の物語').trim(),
-      titleUz: String(parsed.titleUz || 'Bugungi hikoya').trim(),
-      sentences,
-      usedWords: Array.isArray(parsed.usedWords)
-        ? parsed.usedWords.map((w) => String(w).trim()).filter(Boolean)
-        : [],
-    };
+    onProgress?.(Math.min(cardsToFix.length, i + chunk.length), cardsToFix.length);
   }
 
-  throw new Error('Hikoya yaratib bo‘lmadi. Birozdan so‘ng qayta urining.');
+  return updatedAll;
 }

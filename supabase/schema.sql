@@ -1,5 +1,5 @@
 -- ============================================================================
--- BATKANJI — Supabase PostgreSQL Schema & Row Level Security (RLS)
+-- Night Knight — Supabase PostgreSQL Schema & Row Level Security (RLS)
 -- Ushbu faylni Supabase Dashboard -> SQL Editor ga nusxalab Run qiling.
 -- ============================================================================
 
@@ -36,17 +36,17 @@ create table if not exists public.user_settings (
   tts_mode text not null default 'auto',
   tts_voice text not null default 'Charon',
   tts_device_voice text not null default '',
-  auto_play boolean not null default false,
+  auto_play boolean not null default true,
   show_reading boolean not null default true,
   theme text not null default 'dark',
-  humor_enabled boolean not null default true,
+  humor_enabled boolean not null default false,
   streak_count integer not null default 0,
   last_study_date text not null default '',
   daily_reviews integer not null default 0,
   updated_at timestamptz not null default now()
 );
 
--- 3. Row Level Security (Har bir foydalanuvchi faqat o'z ma'lumotlarini ko'radi va tahrirlaydi)
+-- 3. Row Level Security
 alter table public.cards enable row level security;
 alter table public.user_settings enable row level security;
 
@@ -66,7 +66,6 @@ create policy "Users manage own settings"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 
--- 4. Jadval ruxsatlari (authenticated foydalanuvchilar uchun)
 grant usage on schema public to anon, authenticated;
 grant select, insert, update, delete on table public.cards to authenticated;
 grant select, insert, update, delete on table public.user_settings to authenticated;

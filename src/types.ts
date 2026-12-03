@@ -2,6 +2,12 @@ export type CardStatus = 'new' | 'learning' | 'mastered';
 
 export type ReviewRating = 1 | 2 | 3 | 4;
 
+export interface ExampleSentence {
+  ja: string;
+  reading: string;
+  uz: string;
+}
+
 export interface Card {
   id: string;
   kanji: string;
@@ -9,6 +15,9 @@ export interface Card {
   meaning: string;
   mnemonic: string;
   note: string;
+  /** Structured natural example sentences in Japanese + Kana + Uzbek */
+  examples?: ExampleSentence[];
+  /** Storage/cloud compatibility column (stores serialized EX| examples cleanly) */
   compounds: string[];
   deck: string;
   status: CardStatus;
@@ -27,6 +36,9 @@ export type GeminiModel = string;
 export type TtsMode = 'auto' | 'gemini' | 'webspeech';
 export type GeminiMaleVoice = 'Charon' | 'Orus' | 'Fenrir';
 
+export type StudyPhase = 'learn' | 'test';
+export type TestDirection = 'kanji_to_meaning' | 'meaning_to_kanji' | 'both';
+
 export interface UserSettings {
   geminiApiKey: string;
   geminiModel: GeminiModel;
@@ -38,7 +50,9 @@ export interface UserSettings {
   showReading: boolean;
   theme: 'dark' | 'light';
   humorEnabled: boolean;
+  dailyGoalEnabled: boolean;
   dailyGoal: number;
+  testDirection: TestDirection;
   streakCount: number;
   lastStudyDate: string; // YYYY-MM-DD
   dailyReviews: number;
@@ -53,23 +67,4 @@ export interface ToastItem {
   id: string;
   type: 'success' | 'error' | 'info' | 'humor';
   message: string;
-}
-
-export type StoryStyle = 'story' | 'news';
-
-export interface StorySentence {
-  ja: string;
-  reading: string;
-  uz: string;
-}
-
-export interface MiniStory {
-  id: string;
-  style: StoryStyle;
-  deck: string;
-  titleJa: string;
-  titleUz: string;
-  sentences: StorySentence[];
-  usedWords: string[];
-  createdAt: string;
 }

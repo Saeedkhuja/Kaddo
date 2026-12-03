@@ -1,53 +1,66 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
+  Loader2,
+  MessageSquareText,
   Pencil,
   RotateCcw,
   Search,
+  Sparkles,
+  Square,
   Trash2,
   Volume2,
 } from 'lucide-react';
+import { auditAndFixCardsWithGemini, CancelledError } from '../lib/gemini';
 import { formatIntervalUz } from '../lib/sm2';
-import { Card, CardStatus } from '../types';
+import { getCardExamples } from '../lib/storage';
+import { Card, CardStatus, UserSettings } from '../types';
+import { CopyButton } from './CopyButton';
 import { EditCardModal } from './EditCardModal';
 import { EmptyState } from './EmptyState';
 
 interface DictionaryTabProps {
   cards: Card[];
+  settings: UserSettings;
   onSpeak: (text: string) => Promise<void>;
   onUpdateCard: (card: Card) => void;
+  onBulkUpdateCards: (updated: Card[]) => void;
   onResetCard: (cardId: string) => void;
   onDeleteCard: (cardId: string) => void;
   onResetAllProgress: () => void;
   onGoAdd: () => void;
   onOpenSettings: () => void;
+  onModelResolved: (model: string) => void;
+  onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
   hasGoogleUser: boolean;
   onGoogleSignIn: () => void;
-  humorEnabled: boolean;
 }
 
 const STATUS_TABS: { id: 'all' | CardStatus; label: string }[] = [
   { id: 'all', label: 'Barchasi' },
   { id: 'new', label: 'Yangi' },
   { id: 'learning', label: 'O‘rganilmoqda' },
-  { id: 'mastered', label: 'Yodlangan' },
+  { id: 'mastered', label: 'Uzoq muddat (14+ kun)' },
 ];
 
 type SortBy = 'newest' | 'kanji' | 'due';
 
 export function DictionaryTab({
   cards,
+  settings,
   onSpeak,
   onUpdateCard,
+  onBulkUpdateCards,
   onResetCard,
   onDeleteCard,
   onResetAllProgress,
   onGoAdd,
   onOpenSettings,
+  onModelResolved,
+  onNotify,
   hasGoogleUser,
   onGoogleSignIn,
-  humorEnabled,
 }: DictionaryTabProps) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | CardStatus>('all');
@@ -56,6 +69,11 @@ export function DictionaryTab({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [editingCard, setEditingCard] = useState<Card | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+
+  // Batch AI Audit & Natural Sentence Upgrade state
+  const [isAuditing, setIsAuditing] = useState(false);
+  const [auditProgress, setAuditProgress] = useState({ done: 0, total: 0 });
+  const auditAbortRef = useRef<AbortController | null>(null);
 
   const decks = useMemo(() => {
     const unique = Array.from(new Set(cards.map((c) => c.deck || 'Umumiy'))).sort();
@@ -68,11 +86,16 @@ export function DictionaryTab({
       if (statusFilter !== 'all' && c.status !== statusFilter) return false;
       if (deckFilter !== 'Barchasi' && (c.deck || 'Umumiy') !== deckFilter) return false;
       if (!q) return true;
+      const examplesText = getCardExamples(c)
+        .map((e) => `${e.ja} ${e.uz}`)
+        .join(' ')
+        .toLowerCase();
       return (
         c.kanji.toLowerCase().includes(q) ||
         c.reading.toLowerCase().includes(q) ||
         c.meaning.toLowerCase().includes(q) ||
-        c.mnemonic.toLowerCase().includes(q)
+        c.mnemonic.toLowerCase().includes(q) ||
+        examplesText.includes(q)
       );
     });
 
@@ -89,6 +112,49 @@ export function DictionaryTab({
     );
   }, [cards, query, statusFilter, deckFilter, sortBy]);
 
+  const cardsWithoutNaturalExamples = useMemo(
+    () => filteredCards.filter((c) => getCardExamples(c).length === 0),
+    [filteredCards]
+  );
+
+  const handleRunAudit = async (onlyMissingExamples: boolean) => {
+    if (!settings.geminiApiKey.trim()) {
+      onNotify('error', 'Avval Sozlamalarda Gemini API kalitini kiriting.');
+      onOpenSettings();
+      return;
+    }
+
+    const targets = onlyMissingExamples ? cardsWithoutNaturalExamples : filteredCards;
+    if (targets.length === 0) {
+      onNotify('info', 'Tekshirish uchun karta topilmadi.');
+      return;
+    }
+
+    const controller = new AbortController();
+    auditAbortRef.current = controller;
+    setIsAuditing(true);
+    setAuditProgress({ done: 0, total: targets.length });
+
+    try {
+      const fixedAll = await auditAndFixCardsWithGemini(
+        targets,
+        settings.geminiApiKey,
+        settings.geminiModel,
+        (batch) => onBulkUpdateCards(batch),
+        (done, total) => setAuditProgress({ done, total }),
+        controller.signal,
+        onModelResolved
+      );
+      onNotify('success', `${fixedAll.length} ta karta AI tomonidan tekshirildi va yangilandi!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI auditda xatolik.';
+      onNotify(err instanceof CancelledError ? 'info' : 'error', msg);
+    } finally {
+      auditAbortRef.current = null;
+      setIsAuditing(false);
+    }
+  };
+
   if (cards.length === 0) {
     return (
       <EmptyState
@@ -96,21 +162,21 @@ export function DictionaryTab({
         onOpenSettings={onOpenSettings}
         hasGoogleUser={hasGoogleUser}
         onGoogleSignIn={onGoogleSignIn}
-        humorEnabled={humorEnabled}
+        humorEnabled={settings.humorEnabled}
       />
     );
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 animate-pop-in">
       {/* Search Box */}
       <div className="relative">
-        <Search className="w-4 h-4 text-[#8b8f98] absolute left-4 top-1/2 -translate-y-1/2" />
+        <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Kanji, hiragana, ma’nosi yoki mnemonika bo‘yicha qidirish..."
-          className="w-full pl-11 pr-4 py-3 rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-sm focus:outline-none focus:ring-2 focus:ring-[#c5584e]"
+          placeholder="Kanji, kana, ma’nosi yoki gap bo‘yicha qidirish..."
+          className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.1] text-sm focus:outline-none focus:ring-2 focus:ring-[#007aff]"
         />
       </div>
 
@@ -120,11 +186,12 @@ export function DictionaryTab({
           {STATUS_TABS.map((tab) => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setStatusFilter(tab.id)}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 statusFilter === tab.id
-                  ? 'bg-[#d4a64a] text-[#0f1218] font-bold'
-                  : 'bg-[#faf8f3] dark:bg-[#171b24] border border-[#e4ded2] dark:border-[#262c3a] text-[#5a5e67] dark:text-[#a8aeb8]'
+                  ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
+                  : 'bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] text-[#6e6e73] dark:text-[#9898a6]'
               }`}
             >
               {tab.label}
@@ -136,7 +203,7 @@ export function DictionaryTab({
           <select
             value={deckFilter}
             onChange={(e) => setDeckFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-xs font-semibold focus:outline-none"
+            className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
           >
             {decks.map((d) => (
               <option key={d} value={d}>
@@ -148,80 +215,142 @@ export function DictionaryTab({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortBy)}
-            className="px-3 py-1.5 rounded-xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] text-xs font-semibold focus:outline-none"
+            className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
           >
             <option value="newest">Saralash: Eng yangi</option>
             <option value="due">Saralash: Navbatdagilar</option>
             <option value="kanji">Saralash: Alifbo</option>
           </select>
 
-          <button
-            onClick={() => setConfirmResetAll(true)}
-            className="ml-auto px-3 py-1.5 rounded-xl bg-[#c5584e]/12 hover:bg-[#c5584e]/20 text-[#b5483e] dark:text-[#e58a81] text-xs font-semibold whitespace-nowrap"
-          >
-            Natijalarni nollash
-          </button>
+          {/* AI Audit / Fix Existing Cards Action */}
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+            {cardsWithoutNaturalExamples.length > 0 && !isAuditing && (
+              <button
+                type="button"
+                onClick={() => void handleRunAudit(true)}
+                className="px-3 py-1.5 rounded-xl bg-[#5e5ce6]/14 hover:bg-[#5e5ce6]/22 text-[#5856d6] dark:text-[#8e8cff] text-xs font-semibold inline-flex items-center gap-1.5"
+                title="Eski kartalardagi xato tarjima/o‘qilishlarni tuzatish va tabiiy gap qo‘shish"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Tabiiy gapga o‘tkazish ({cardsWithoutNaturalExamples.length})
+              </button>
+            )}
+
+            {!isAuditing && filteredCards.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleRunAudit(false)}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] hover:border-[#007aff]/40 text-xs font-semibold inline-flex items-center gap-1.5"
+                title="Ko‘rinib turgan kartalarning o‘qilishi va tarjimasini AI orqali qayta tekshirish"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#007aff] dark:text-[#409cff]" />
+                AI Tekshiruv
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setConfirmResetAll(true)}
+              className="px-3 py-1.5 rounded-xl bg-[#ff453a]/12 hover:bg-[#ff453a]/20 text-[#d70015] dark:text-[#ff453a] text-xs font-semibold whitespace-nowrap"
+            >
+              Nollash
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Cards List */}
-      <div className="text-xs text-[#6c707a] dark:text-[#959ca8] px-1">
-        Topildi: <strong>{filteredCards.length}</strong> ta so‘z (batafsil ko‘rish uchun kartani
-        bosing)
+      {/* Audit Progress Banner */}
+      {isAuditing && (
+        <div className="p-3.5 rounded-xl bg-[#007aff]/10 border border-[#007aff]/25 flex items-center justify-between gap-3">
+          <div className="flex-1 space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007aff]" />
+                AI kartalarni tekshirib yangilamoqda...
+              </span>
+              <span className="tabular-nums">
+                {auditProgress.done} / {auditProgress.total}
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
+              <div
+                className="h-full bg-[#007aff] dark:bg-[#0a84ff] transition-all"
+                style={{
+                  width: `${
+                    auditProgress.total > 0
+                      ? Math.max(8, Math.round((auditProgress.done / auditProgress.total) * 100))
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => auditAbortRef.current?.abort()}
+            className="px-3 py-1.5 rounded-lg bg-black/8 dark:bg-white/10 text-xs font-semibold inline-flex items-center gap-1"
+          >
+            <Square className="w-3 h-3 fill-current" />
+            To‘xtatish
+          </button>
+        </div>
+      )}
+
+      {/* Cards Count */}
+      <div className="text-xs text-[#6e6e73] dark:text-[#9898a6] px-1 tabular-nums">
+        Topildi: <strong>{filteredCards.length}</strong> ta so‘z (barcha so‘zlardan bemalol nusxa olish mumkin)
       </div>
 
       {filteredCards.length === 0 ? (
-        <div className="rounded-3xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] p-8 text-center text-sm text-[#6c707a] dark:text-[#959ca8]">
-          Qidiruv bo‘yicha hech narsa topilmadi 🤷‍♂️
+        <div className="mac-card rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] p-8 text-center text-sm text-[#6e6e73] dark:text-[#9898a6]">
+          Qidiruv bo‘yicha hech narsa topilmadi
         </div>
       ) : (
-        <div className="space-y-2.5">
+        <div className="mac-card rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.07] overflow-hidden">
           {filteredCards.map((card) => {
             const isExpanded = expandedId === card.id;
+            const examples = getCardExamples(card);
+
             const badgeColor =
               card.status === 'mastered'
-                ? 'bg-[#3b9b6d]/14 text-[#2b7d56] dark:text-[#68c798]'
+                ? 'bg-[#30d158]/14 text-[#248a3d] dark:text-[#30d158]'
                 : card.status === 'learning'
-                ? 'bg-[#d4943a]/14 text-[#a9701e] dark:text-[#e3af60]'
-                : 'bg-[#ebe5d8] dark:bg-[#242934] text-[#5a5e67] dark:text-[#a8aeb8]';
+                ? 'bg-[#ff9f0a]/14 text-[#b25000] dark:text-[#ff9f0a]'
+                : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#9898a6]';
 
             const statusLabel =
               card.status === 'mastered'
-                ? `Yodlangan (${formatIntervalUz(card.interval)})`
+                ? `Uzoq muddat (${formatIntervalUz(card.interval)})`
                 : card.status === 'learning'
                 ? `O‘rganilmoqda (${formatIntervalUz(card.interval)})`
                 : 'Yangi';
 
             return (
-              <div
-                key={card.id}
-                className="rounded-2xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#262c38] hover:border-[#c5584e]/40 transition-colors overflow-hidden"
-              >
+              <div key={card.id} className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
                 <div
-                  onClick={() => setExpandedId(isExpanded ? null : card.id)}
+                  onClick={() => {
+                    const sel = window.getSelection()?.toString();
+                    if (sel && sel.length > 0) return;
+                    setExpandedId(isExpanded ? null : card.id);
+                  }}
                   className="p-3.5 sm:p-4 flex items-center justify-between gap-3 cursor-pointer"
                 >
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 select-text">
                     <div className="flex items-baseline gap-2 flex-wrap">
-                      <span className="font-jp font-black text-xl">{card.kanji}</span>
+                      <span className="font-jp font-bold text-xl">{card.kanji}</span>
                       {card.reading && (
-                        <span className="font-jp text-sm font-medium text-[#c5584e] dark:text-[#e28279]">
+                        <span className="font-jp text-sm font-medium text-[#5856d6] dark:text-[#8e8cff]">
                           {card.reading}
                         </span>
                       )}
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeColor}`}>
                         {statusLabel}
                       </span>
-                      <span className="text-[11px] text-[#8b8f98]">• {card.deck}</span>
+                      <span className="text-[11px] text-[#8e8e93]">• {card.deck}</span>
                     </div>
-                    <div className="text-sm font-semibold text-[#363a43] dark:text-[#dcdad2] mt-0.5 truncate">
+                    <div className="text-sm font-medium text-[#1d1d1f] dark:text-[#e5e5ea] mt-0.5 truncate">
                       {card.meaning}
                     </div>
-                    {!isExpanded && card.mnemonic && (
-                      <p className="text-xs text-[#6c707a] dark:text-[#959ca8] mt-1 line-clamp-1">
-                        🧠 {card.mnemonic}
-                      </p>
-                    )}
                   </div>
 
                   {/* Row Actions */}
@@ -229,41 +358,51 @@ export function DictionaryTab({
                     className="flex items-center gap-1 shrink-0"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    <CopyButton
+                      text={`${card.kanji}${card.reading ? ` (${card.reading})` : ''} — ${card.meaning}`}
+                      title="So‘zni nusxalash"
+                      iconOnly
+                    />
                     <button
+                      type="button"
                       onClick={() => void onSpeak(card.kanji || card.reading)}
-                      className="w-9 h-9 rounded-xl bg-[#efeae0] dark:bg-[#242934] hover:text-[#c5584e] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#007aff] dark:hover:text-[#409cff] flex items-center justify-center transition-colors"
                       title="Talaffuzni eshitish"
                       aria-label="Talaffuzni eshitish"
                     >
-                      <Volume2 className="w-4 h-4" />
+                      <Volume2 className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => setEditingCard(card)}
-                      className="w-9 h-9 rounded-xl bg-[#efeae0] dark:bg-[#242934] hover:text-[#5a6ad4] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#007aff] dark:hover:text-[#409cff] flex items-center justify-center transition-colors"
                       title="Tahrirlash"
                       aria-label="Tahrirlash"
                     >
-                      <Pencil className="w-4 h-4" />
+                      <Pencil className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => onResetCard(card.id)}
-                      className="w-9 h-9 rounded-xl bg-[#efeae0] dark:bg-[#242934] hover:text-[#d4943a] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#ff9f0a] flex items-center justify-center transition-colors"
                       title="Yangi holatiga qaytarish"
                       aria-label="Yangi holatiga qaytarish"
                     >
-                      <RotateCcw className="w-4 h-4" />
+                      <RotateCcw className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => onDeleteCard(card.id)}
-                      className="w-9 h-9 rounded-xl bg-[#efeae0] dark:bg-[#242934] hover:text-[#c5584e] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#ff453a] flex items-center justify-center transition-colors"
                       title="O‘chirish"
                       aria-label="O‘chirish"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-3.5 h-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={() => setExpandedId(isExpanded ? null : card.id)}
-                      className="w-7 h-9 flex items-center justify-center text-[#8b8f98]"
+                      className="w-6 h-7 flex items-center justify-center text-[#8e8e93]"
                       aria-label="Batafsil"
                     >
                       <ChevronDown
@@ -274,36 +413,78 @@ export function DictionaryTab({
                 </div>
 
                 {isExpanded && (
-                  <div className="px-4 pb-4 pt-2 border-t border-[#e4ded2] dark:border-[#262c38] space-y-2.5 text-xs sm:text-sm animate-pop-in">
+                  <div className="px-4 pb-4 pt-2 border-t border-black/[0.05] dark:border-white/[0.05] space-y-2.5 text-xs sm:text-sm select-text animate-pop-in">
+                    <div className="flex flex-wrap gap-1.5">
+                      <CopyButton text={card.kanji} label={`Kanji: ${card.kanji}`} />
+                      {card.reading && <CopyButton text={card.reading} label={`Kana: ${card.reading}`} />}
+                      <CopyButton text={card.meaning} label="Tarjima" />
+                    </div>
+
                     {card.mnemonic && (
-                      <div className="p-3 rounded-xl bg-[#d4943a]/10 border border-[#d4943a]/20">
-                        <span className="font-bold text-[#9c671a] dark:text-[#e3af60]">
-                          🧠 Mnemonika:{' '}
+                      <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#13161d] border border-black/[0.05] dark:border-white/[0.06]">
+                        <span className="font-semibold text-[#007aff] dark:text-[#409cff]">
+                          Mnemonika:{' '}
                         </span>
                         <span>{card.mnemonic}</span>
                       </div>
                     )}
+
                     {card.note && (
-                      <div className="p-3 rounded-xl bg-[#5a6ad4]/10 border border-[#5a6ad4]/20">
-                        <span className="font-bold text-[#4250a8] dark:text-[#98a4f2]">
-                          💡 Izoh:{' '}
+                      <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#13161d] border border-black/[0.05] dark:border-white/[0.06]">
+                        <span className="font-semibold text-[#5856d6] dark:text-[#8e8cff]">
+                          Izoh:{' '}
                         </span>
                         <span>{card.note}</span>
                       </div>
                     )}
-                    {card.compounds.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {card.compounds.map((comp, i) => (
-                          <button
+
+                    {examples.length > 0 ? (
+                      <div className="space-y-2">
+                        {examples.map((ex, i) => (
+                          <div
                             key={i}
-                            type="button"
-                            onClick={() => void onSpeak(comp.split('(')[0].trim())}
-                            className="font-jp px-2.5 py-1 rounded-lg bg-[#efeae0] dark:bg-[#242934] text-xs hover:border-[#c5584e]/40 border border-transparent"
+                            className="p-3 rounded-xl bg-[#007aff]/[0.05] dark:bg-[#0a84ff]/[0.08] border border-[#007aff]/15 flex items-start justify-between gap-2"
                           >
-                            🔗 {comp}
-                          </button>
+                            <div className="space-y-0.5 flex-1">
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#007aff] dark:text-[#409cff]">
+                                <MessageSquareText className="w-3.5 h-3.5" />
+                                Tabiiy gap
+                              </div>
+                              <p className="font-jp font-semibold text-sm">{ex.ja}</p>
+                              {ex.reading && (
+                                <p className="font-jp text-xs text-[#6e6e73] dark:text-[#9898a6]">
+                                  {ex.reading}
+                                </p>
+                              )}
+                              {ex.uz && (
+                                <p className="text-xs text-[#248a3d] dark:text-[#30d158] font-medium pt-0.5">
+                                  {ex.uz}
+                                </p>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <CopyButton text={`${ex.ja}\n${ex.reading}\n${ex.uz}`} iconOnly />
+                              <button
+                                type="button"
+                                onClick={() => void onSpeak(ex.ja)}
+                                className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center hover:text-[#007aff]"
+                                title="Gapni eshitish"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
                         ))}
                       </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setEditingCard(card)}
+                        className="text-xs font-semibold text-[#007aff] dark:text-[#409cff] hover:underline inline-flex items-center gap-1"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Bu karta uchun tabiiy gap va AI tekshiruv qo‘shish
+                      </button>
                     )}
                   </div>
                 )}
@@ -317,41 +498,51 @@ export function DictionaryTab({
       {editingCard && (
         <EditCardModal
           card={editingCard}
+          settings={settings}
           onSave={(updated) => {
             onUpdateCard(updated);
             setEditingCard(null);
           }}
+          onNotify={onNotify}
+          onModelResolved={onModelResolved}
           onClose={() => setEditingCard(null)}
         />
       )}
 
       {/* Confirm Reset All Modal */}
       {confirmResetAll && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="animate-pop-in w-full max-w-sm rounded-3xl bg-[#faf8f3] dark:bg-[#1a1e26] border border-[#e4ded2] dark:border-[#2a303d] p-6 shadow-2xl">
-            <div className="w-12 h-12 rounded-2xl bg-[#c5584e]/15 text-[#c5584e] dark:text-[#e28279] flex items-center justify-center mb-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 mac-glass p-4"
+          onClick={() => setConfirmResetAll(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-sm rounded-2xl bg-white dark:bg-[#1c1f27] border border-black/10 dark:border-white/12 p-6 shadow-2xl"
+          >
+            <div className="w-11 h-11 rounded-xl bg-[#ff453a]/15 text-[#ff3b30] dark:text-[#ff453a] flex items-center justify-center mb-4">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <h3 className="font-bold text-lg mb-1.5">Barcha natijalarni nollash?</h3>
-            <p className="text-sm text-[#5a5e67] dark:text-[#9ca3af] mb-5">
-              So‘zlaringiz o‘chib ketmaydi, lekin barcha intervallar va takrorlash tarixi
-              «Yangi» holatiga qaytariladi.
+            <p className="text-sm text-[#6e6e73] dark:text-[#9898a6] mb-5">
+              So‘zlar saqlanib qoladi, lekin barcha intervallar «Yangi» holatiga qaytariladi.
             </p>
             <div className="flex gap-2.5">
               <button
+                type="button"
                 onClick={() => setConfirmResetAll(false)}
-                className="flex-1 py-2.5 rounded-xl bg-[#efeae0] dark:bg-[#242934] font-semibold text-sm"
+                className="flex-1 py-2.5 rounded-xl bg-black/6 dark:bg-white/10 font-semibold text-sm"
               >
                 Bekor qilish
               </button>
               <button
+                type="button"
                 onClick={() => {
                   onResetAllProgress();
                   setConfirmResetAll(false);
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-[#c5584e] hover:bg-[#b54c42] text-[#faf8f3] font-semibold text-sm"
+                className="flex-1 py-2.5 rounded-xl bg-[#ff3b30] hover:bg-[#e03228] text-white font-semibold text-sm"
               >
-                Ha, nolga tushir
+                Ha, nollash
               </button>
             </div>
           </div>

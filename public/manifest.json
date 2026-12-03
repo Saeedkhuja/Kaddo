@@ -1,12 +1,12 @@
 {
-  "name": "BATKANJI — Tungi Kanji Akademiyasi",
-  "short_name": "BATKANJI",
-  "description": "O‘zbek tilida yapon tili lug‘ati, mini hikoyalar, Kanji mnemonikasi va Gemini AI bilan SM-2 tizimi",
+  "name": "Night Knight — Kanji & Yapon Tili Akademiyasi",
+  "short_name": "Night Knight",
+  "description": "O‘zbek tilida yapon tili lug‘ati, 2 tomonlama test, Kanji mnemonikasi va uzoq muddatli xotira tizimi",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#0f1218",
-  "theme_color": "#0f1218",
+  "background_color": "#0c0e13",
+  "theme_color": "#0c0e13",
   "icons": [
     {
       "src": "/icon.svg",

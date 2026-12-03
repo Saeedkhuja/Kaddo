@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  BookOpenText,
+  ArrowLeftRight,
+  BookOpenCheck,
+  Check,
   CheckCircle2,
   Compass,
   Eye,
   EyeOff,
   Gauge,
-  Languages,
+  GraduationCap,
   Layers,
   Lightbulb,
-  Link2,
-  Loader2,
+  MessageSquareText,
   Moon,
-  Newspaper,
+  PenTool,
   Play,
   RotateCcw,
   Shield,
@@ -21,31 +22,43 @@ import {
   Target,
   Volume2,
   VolumeX,
+  XCircle,
   Zap,
 } from 'lucide-react';
-import { generateMiniStoryWithGemini } from '../lib/gemini';
-import { getBatmanQuote, getRatingQuip, getSessionCompleteQuip } from '../lib/humor';
+import { getNightKnightQuote, getSessionCompleteMessage } from '../lib/humor';
 import { calculateSm2, isCardDue } from '../lib/sm2';
-import { createUuid, loadStoriesSync, saveStoriesLocal } from '../lib/storage';
-import { Card, MiniStory, ReviewRating, StoryStyle, UserSettings } from '../types';
-import { BatEmblem } from './BatIcon';
+import { getCardExamples } from '../lib/storage';
+import { prefetchJapaneseAudio } from '../lib/tts';
+import {
+  Card,
+  ExampleSentence,
+  ReviewRating,
+  StudyPhase,
+  TestDirection,
+  UserSettings,
+} from '../types';
+import { CopyButton } from './CopyButton';
 import { EmptyState } from './EmptyState';
-import { JapanExploreHub } from './JapanExploreHub';
+import { KanjiSketchPad } from './KanjiSketchPad';
+import { NightKnightEmblem } from './KnightIcon';
 
 interface StudyTabProps {
   cards: Card[];
   settings: UserSettings;
   todayReviews: number;
   onUpdateSettings: (patch: Partial<UserSettings>) => void;
+  onMarkLearned: (cardId: string) => void;
   onReviewCard: (cardId: string, rating: ReviewRating) => void;
-  onAddCard: (card: Card) => void;
   onSpeak: (text: string) => Promise<void>;
   onGoAdd: () => void;
   onOpenSettings: () => void;
-  onModelResolved: (model: string) => void;
-  onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
   hasGoogleUser: boolean;
   onGoogleSignIn: () => void;
+}
+
+interface TestQueueItem {
+  cardId: string;
+  dir: Exclude<TestDirection, 'both'>;
 }
 
 const RATING_CONFIG: {
@@ -56,61 +69,50 @@ const RATING_CONFIG: {
 }[] = [
   {
     rating: 1,
-    label: 'Qayta',
+    label: 'Bilmadim',
     keyHint: '1',
     colorClass:
-      'bg-[#c5584e]/10 hover:bg-[#c5584e]/18 text-[#b5483e] dark:text-[#e58a81] border-[#c5584e]/30',
+      'bg-[#ff453a]/10 hover:bg-[#ff453a]/18 text-[#d70015] dark:text-[#ff6961] border-[#ff453a]/30',
   },
   {
     rating: 2,
     label: 'Qiyin',
     keyHint: '2',
     colorClass:
-      'bg-[#d4a64a]/14 hover:bg-[#d4a64a]/22 text-[#9c6e1b] dark:text-[#e4bb67] border-[#d4a64a]/35',
+      'bg-[#ff9f0a]/12 hover:bg-[#ff9f0a]/20 text-[#b25000] dark:text-[#ffb340] border-[#ff9f0a]/30',
   },
   {
     rating: 3,
     label: 'Yaxshi',
     keyHint: '3',
     colorClass:
-      'bg-[#3b9b6d]/12 hover:bg-[#3b9b6d]/20 text-[#2b7d56] dark:text-[#68c798] border-[#3b9b6d]/30',
+      'bg-[#30d158]/12 hover:bg-[#30d158]/20 text-[#248a3d] dark:text-[#30d158] border-[#30d158]/30',
   },
   {
     rating: 4,
     label: 'Oson',
     keyHint: '4',
     colorClass:
-      'bg-[#5a6ad4]/12 hover:bg-[#5a6ad4]/20 text-[#4655b8] dark:text-[#8d9af0] border-[#5a6ad4]/30',
+      'bg-[#0a84ff]/12 hover:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff] border-[#0a84ff]/30',
   },
 ];
 
 const DECK_ICONS = [Shield, Zap, Moon, Compass, Layers];
 
-function highlightVocabulary(text: string, targetWords: string[]) {
-  const cleanTargets = targetWords
-    .map((w) => w.trim())
-    .filter((w) => w.length > 0)
-    .sort((a, b) => b.length - a.length);
-
-  if (cleanTargets.length === 0) return text;
-
-  const escaped = cleanTargets.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const regex = new RegExp(`(${escaped.join('|')})`, 'g');
-  const parts = text.split(regex);
-  const targetSet = new Set(cleanTargets);
-
-  return parts.map((part, idx) =>
-    targetSet.has(part) ? (
-      <mark
-        key={idx}
-        className="px-1 py-0.5 mx-0.5 rounded-md bg-[#d4a64a]/22 text-[#8f6314] dark:text-[#f0cb7d] font-bold"
-      >
-        {part}
-      </mark>
-    ) : (
-      part
-    )
-  );
+function highlightWordInSentence(sentence: string, target: string) {
+  const cleanTarget = target.trim();
+  if (!cleanTarget || !sentence.includes(cleanTarget)) return sentence;
+  const parts = sentence.split(cleanTarget);
+  return parts.map((part, idx) => (
+    <span key={idx}>
+      {part}
+      {idx < parts.length - 1 && (
+        <span className="px-1 py-0.5 rounded bg-[#007aff]/12 dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff] font-bold">
+          {cleanTarget}
+        </span>
+      )}
+    </span>
+  ));
 }
 
 export function StudyTab({
@@ -118,58 +120,79 @@ export function StudyTab({
   settings,
   todayReviews,
   onUpdateSettings,
+  onMarkLearned,
   onReviewCard,
-  onAddCard,
   onSpeak,
   onGoAdd,
   onOpenSettings,
-  onModelResolved,
-  onNotify,
   hasGoogleUser,
   onGoogleSignIn,
 }: StudyTabProps) {
-  // null = Home Hub (Stats + Decks + Mini Stories), string = Active Flashcard Session
-  const [activeDeckSession, setActiveDeckSession] = useState<string | null>(null);
-  const [freePracticeMode, setFreePracticeMode] = useState(false);
-  const [sessionQueue, setSessionQueue] = useState<string[]>([]);
-  const [sessionTotal, setSessionTotal] = useState(0);
-  const [sessionCompleted, setSessionCompleted] = useState(0);
+  // Multi-deck selection on Home Hub
+  const [selectedDecks, setSelectedDecks] = useState<string[]>([]);
+  const [sessionLimit, setSessionLimit] = useState<number>(0); // 0 = Hammasi
+  const [customLimitText, setCustomLimitText] = useState<string>('');
+
+  // Active Session State (null = Home Hub)
+  const [activeDecks, setActiveDecks] = useState<string[] | null>(null);
+  const [phase, setPhase] = useState<StudyPhase>('learn');
+
+  // Learn Mode queue & history (completely separate from Test)
+  const [learnQueue, setLearnQueue] = useState<string[]>([]);
+  const [learnHistory, setLearnHistory] = useState<string[]>([]);
+  const [learnTotal, setLearnTotal] = useState(0);
+  const [learnDone, setLearnDone] = useState(0);
+  const [learnFilter, setLearnFilter] = useState<'new_first' | 'all'>('new_first');
+
+  // Test Mode queue (2-way + Long-term SRS without 4-word <1m trap)
+  const [testDirection, setTestDirection] = useState<TestDirection>(
+    settings.testDirection || 'both'
+  );
+  const [testQueue, setTestQueue] = useState<TestQueueItem[]>([]);
+  const [testTotal, setTestTotal] = useState(0);
+  const [testDone, setTestDone] = useState(0);
+  const [missedItems, setMissedItems] = useState<TestQueueItem[]>([]);
+  const [freeTestMode, setFreeTestMode] = useState(false);
+
+  // Interactive Card Face State
   const [isFlipped, setIsFlipped] = useState(false);
+  const [peekKana, setPeekKana] = useState(false);
+  const [typedKanji, setTypedKanji] = useState('');
+  const [writeChecked, setWriteChecked] = useState<'exact' | 'wrong' | null>(null);
+  const [showSketchPad, setShowSketchPad] = useState(false);
+  const [sketchSnapshot, setSketchSnapshot] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [swipeAnim, setSwipeAnim] = useState<'left' | 'right' | null>(null);
-  const [quip, setQuip] = useState<string>('');
   const [showConfetti, setShowConfetti] = useState(false);
-
-  // Mini Story / News Hub state
-  const [stories, setStories] = useState<MiniStory[]>(() => loadStoriesSync());
-  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(
-    () => loadStoriesSync()[0]?.id ?? null
-  );
-  const [storyStyle, setStoryStyle] = useState<StoryStyle>('story');
-  const [storyDeck, setStoryDeck] = useState<string>('Barchasi');
-  const [isGeneratingStory, setIsGeneratingStory] = useState(false);
-  const [showStoryReading, setShowStoryReading] = useState(true);
-  const [showStoryUz, setShowStoryUz] = useState(false);
-  const [speakingSentenceIdx, setSpeakingSentenceIdx] = useState<number | 'all' | null>(null);
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const [dragOffsetX, setDragOffsetX] = useState(0);
 
+  const cardMap = useMemo(() => new Map(cards.map((c) => [c.id, c])), [cards]);
+
   const overallStats = useMemo(() => {
     const now = Date.now();
     const total = cards.length;
+    const newCount = cards.filter((c) => c.status === 'new').length;
     const due = cards.filter((c) => isCardDue(c, now)).length;
+    const dueReview = cards.filter((c) => c.status !== 'new' && isCardDue(c, now)).length;
     const learning = cards.filter((c) => c.status === 'learning').length;
-    const mastered = cards.filter((c) => c.status === 'mastered').length;
-    const masteredPct = total > 0 ? Math.round((mastered / total) * 100) : 0;
-    return { total, due, learning, mastered, masteredPct };
+    const longTerm = cards.filter((c) => c.status === 'mastered' || c.interval >= 14).length;
+    const longTermPct = total > 0 ? Math.round((longTerm / total) * 100) : 0;
+    return { total, newCount, due, dueReview, learning, longTerm, longTermPct };
   }, [cards]);
 
   const deckSummaries = useMemo(() => {
     const now = Date.now();
     const map = new Map<
       string,
-      { name: string; total: number; due: number; mastered: number; learning: number }
+      {
+        name: string;
+        total: number;
+        newCount: number;
+        due: number;
+        longTerm: number;
+      }
     >();
 
     for (const c of cards) {
@@ -177,58 +200,179 @@ export function StudyTab({
       const entry = map.get(deckName) || {
         name: deckName,
         total: 0,
+        newCount: 0,
         due: 0,
-        mastered: 0,
-        learning: 0,
+        longTerm: 0,
       };
       entry.total += 1;
+      if (c.status === 'new') entry.newCount += 1;
       if (isCardDue(c, now)) entry.due += 1;
-      if (c.status === 'mastered') entry.mastered += 1;
-      if (c.status === 'learning') entry.learning += 1;
+      if (c.status === 'mastered' || c.interval >= 14) entry.longTerm += 1;
       map.set(deckName, entry);
     }
 
     return Array.from(map.values()).sort((a, b) => b.due - a.due || a.name.localeCompare(b.name));
   }, [cards]);
 
-  const startDeckSession = useCallback(
-    (deckName: string, freeMode: boolean) => {
-      const now = Date.now();
-      const matching =
-        deckName === 'Barchasi'
-          ? cards
-          : cards.filter((c) => (c.deck || 'Umumiy') === deckName);
+  const selectedDeckStats = useMemo(() => {
+    if (selectedDecks.length === 0) return { total: 0, newCount: 0, due: 0 };
+    const set = new Set(selectedDecks);
+    const matching = cards.filter((c) => set.has(c.deck || 'Umumiy'));
+    const now = Date.now();
+    return {
+      total: matching.length,
+      newCount: matching.filter((c) => c.status === 'new').length,
+      due: matching.filter((c) => isCardDue(c, now)).length,
+    };
+  }, [selectedDecks, cards]);
 
-      const target = freeMode ? matching : matching.filter((c) => isCardDue(c, now));
-      const ids = target.map((c) => c.id);
+  const toggleDeckSelection = (deckName: string) => {
+    setSelectedDecks((prev) =>
+      prev.includes(deckName) ? prev.filter((d) => d !== deckName) : [...prev, deckName]
+    );
+  };
 
-      setActiveDeckSession(deckName);
-      setFreePracticeMode(freeMode);
-      setSessionQueue(ids);
-      setSessionTotal(ids.length);
-      setSessionCompleted(0);
-      setIsFlipped(false);
-      setShowConfetti(false);
-      setQuip('');
+  const resetCardInteraction = () => {
+    setIsFlipped(false);
+    setPeekKana(false);
+    setTypedKanji('');
+    setWriteChecked(null);
+    setSketchSnapshot(null);
+    setSwipeAnim(null);
+    setDragOffsetX(0);
+  };
+
+  const getPoolForDecks = useCallback(
+    (decks: string[]) => {
+      if (decks.includes('__ALL__') || decks.length === 0) return cards;
+      const set = new Set(decks);
+      return cards.filter((c) => set.has(c.deck || 'Umumiy'));
     },
     [cards]
   );
 
-  const sessionPoolCards = useMemo(() => {
-    if (!activeDeckSession) return [];
-    if (activeDeckSession === 'Barchasi') return cards;
-    return cards.filter((c) => (c.deck || 'Umumiy') === activeDeckSession);
-  }, [cards, activeDeckSession]);
+  const buildLearnQueue = useCallback(
+    (decks: string[], filterMode: 'new_first' | 'all', limitCount: number) => {
+      const pool = getPoolForDecks(decks);
+      const newOnes = pool.filter((c) => c.status === 'new');
+      const ordered =
+        filterMode === 'new_first' && newOnes.length > 0
+          ? newOnes
+          : [...newOnes, ...pool.filter((c) => c.status !== 'new')];
 
-  const activeQueue = useMemo(() => {
-    const map = new Map(sessionPoolCards.map((c) => [c.id, c]));
-    return sessionQueue.filter((id) => map.has(id));
-  }, [sessionQueue, sessionPoolCards]);
+      const sliced = limitCount > 0 ? ordered.slice(0, limitCount) : ordered;
+      const ids = sliced.map((c) => c.id);
 
-  const currentCard = useMemo(() => {
-    if (activeQueue.length === 0) return null;
-    return sessionPoolCards.find((c) => c.id === activeQueue[0]) || null;
-  }, [activeQueue, sessionPoolCards]);
+      setLearnQueue(ids);
+      setLearnHistory([]);
+      setLearnTotal(ids.length);
+      setLearnDone(0);
+      setShowConfetti(false);
+      resetCardInteraction();
+    },
+    [getPoolForDecks]
+  );
+
+  const buildTestQueue = useCallback(
+    (decks: string[], dir: TestDirection, freeMode: boolean, limitCount: number) => {
+      const now = Date.now();
+      const pool = getPoolForDecks(decks);
+      const dueLearning = pool.filter((c) => c.status !== 'new' && isCardDue(c, now));
+      const allDue = pool.filter((c) => isCardDue(c, now));
+
+      let targetCards: Card[];
+      if (freeMode) {
+        targetCards = pool;
+      } else if (dueLearning.length > 0) {
+        targetCards = dueLearning;
+      } else if (allDue.length > 0) {
+        targetCards = allDue;
+      } else {
+        targetCards = pool;
+      }
+
+      const sliced = limitCount > 0 ? targetCards.slice(0, limitCount) : targetCards;
+      const items: TestQueueItem[] = sliced.map((c, idx) => ({
+        cardId: c.id,
+        dir:
+          dir === 'both'
+            ? idx % 2 === 0
+              ? 'kanji_to_meaning'
+              : 'meaning_to_kanji'
+            : dir,
+      }));
+
+      setTestQueue(items);
+      setTestTotal(items.length);
+      setTestDone(0);
+      setMissedItems([]);
+      setFreeTestMode(freeMode);
+      setShowConfetti(false);
+      resetCardInteraction();
+    },
+    [getPoolForDecks]
+  );
+
+  const startSession = (
+    decks: string[],
+    targetPhase: StudyPhase,
+    freeTest = false,
+    limitOverride?: number
+  ) => {
+    const limit = limitOverride ?? sessionLimit;
+    setActiveDecks(decks);
+    setPhase(targetPhase);
+    if (targetPhase === 'learn') {
+      const pool = getPoolForDecks(decks);
+      const hasNew = pool.some((c) => c.status === 'new');
+      const f = hasNew ? 'new_first' : 'all';
+      setLearnFilter(f);
+      buildLearnQueue(decks, f, limit);
+    } else {
+      buildTestQueue(decks, testDirection, freeTest, limit);
+    }
+  };
+
+  const switchPhaseInsideSession = (nextPhase: StudyPhase) => {
+    if (!activeDecks || nextPhase === phase) return;
+    setPhase(nextPhase);
+    if (nextPhase === 'learn') {
+      const pool = getPoolForDecks(activeDecks);
+      const f = pool.some((c) => c.status === 'new') ? 'new_first' : 'all';
+      setLearnFilter(f);
+      buildLearnQueue(activeDecks, f, sessionLimit);
+    } else {
+      buildTestQueue(activeDecks, testDirection, false, sessionLimit);
+    }
+  };
+
+  const handleChangeTestDirection = (nextDir: TestDirection) => {
+    setTestDirection(nextDir);
+    onUpdateSettings({ testDirection: nextDir });
+    if (activeDecks && phase === 'test') {
+      buildTestQueue(activeDecks, nextDir, freeTestMode, sessionLimit);
+    }
+  };
+
+  const activeLearnQueue = useMemo(
+    () => learnQueue.filter((id) => cardMap.has(id)),
+    [learnQueue, cardMap]
+  );
+
+  const activeTestQueue = useMemo(
+    () => testQueue.filter((item) => cardMap.has(item.cardId)),
+    [testQueue, cardMap]
+  );
+
+  const currentTestItem = activeTestQueue[0] || null;
+  const currentCard: Card | null =
+    phase === 'learn'
+      ? activeLearnQueue[0]
+        ? cardMap.get(activeLearnQueue[0]) || null
+        : null
+      : currentTestItem
+      ? cardMap.get(currentTestItem.cardId) || null
+      : null;
 
   const playCurrentAudio = useCallback(
     async (card: Card) => {
@@ -242,22 +386,116 @@ export function StudyTab({
     [onSpeak]
   );
 
+  // Pre-warm audio cache in background for instant <15ms playback when flipped!
   useEffect(() => {
-    if (activeDeckSession && currentCard && settings.autoPlay) {
-      void playCurrentAudio(currentCard);
+    if (!activeDecks || !currentCard) return;
+    const upcomingTexts: string[] = [currentCard.kanji || currentCard.reading];
+    if (phase === 'learn') {
+      for (const id of activeLearnQueue.slice(1, 3)) {
+        const c = cardMap.get(id);
+        if (c) upcomingTexts.push(c.kanji || c.reading);
+      }
+    } else {
+      for (const item of activeTestQueue.slice(1, 3)) {
+        const c = cardMap.get(item.cardId);
+        if (c) upcomingTexts.push(c.kanji || c.reading);
+      }
     }
-  }, [activeDeckSession, currentCard?.id, settings.autoPlay, playCurrentAudio]);
+    prefetchJapaneseAudio(
+      upcomingTexts,
+      settings.geminiApiKey,
+      settings.ttsMode,
+      settings.ttsVoice
+    );
+  }, [
+    activeDecks,
+    phase,
+    currentCard?.id,
+    activeLearnQueue,
+    activeTestQueue,
+    cardMap,
+    settings.geminiApiKey,
+    settings.ttsMode,
+    settings.ttsVoice,
+  ]);
 
-  const handleRate = useCallback(
-    (rating: ReviewRating) => {
+  // Trigger Auto-ovoz immediately inside flip/reveal gesture!
+  const flipCard = useCallback(
+    (nextState?: boolean) => {
+      if (!currentCard) return;
+      const targetFlipped = nextState !== undefined ? nextState : !isFlipped;
+      setIsFlipped(targetFlipped);
+      if (targetFlipped && settings.autoPlay) {
+        void playCurrentAudio(currentCard);
+      }
+    },
+    [currentCard, isFlipped, settings.autoPlay, playCurrentAudio]
+  );
+
+  // Learn Mode Handlers (No <1m trap!)
+  const handleLearnNext = useCallback(
+    (deferToEnd = false) => {
       if (!currentCard || swipeAnim) return;
+      setSwipeAnim(deferToEnd ? 'left' : 'right');
+
+      setTimeout(() => {
+        if (!deferToEnd) {
+          onMarkLearned(currentCard.id);
+        }
+
+        setLearnQueue((prev) => {
+          const rest = prev.slice(1);
+          if (deferToEnd && rest.length > 0) {
+            return [...rest, currentCard.id];
+          }
+          if (deferToEnd && rest.length === 0) {
+            setShowConfetti(true);
+            return [];
+          }
+          setLearnDone((d) => d + 1);
+          if (rest.length === 0) setShowConfetti(true);
+          return rest;
+        });
+
+        if (!deferToEnd) {
+          setLearnHistory((prev) => [...prev, currentCard.id]);
+        }
+
+        resetCardInteraction();
+      }, 170);
+    },
+    [currentCard, swipeAnim, onMarkLearned]
+  );
+
+  const handleLearnPrev = useCallback(() => {
+    if (learnHistory.length === 0 || swipeAnim) return;
+    const prevId = learnHistory[learnHistory.length - 1];
+    setLearnHistory((h) => h.slice(0, -1));
+    setLearnQueue((q) => [prevId, ...q]);
+    setLearnDone((d) => Math.max(0, d - 1));
+    resetCardInteraction();
+  }, [learnHistory, swipeAnim]);
+
+  // Test Mode Check (Direction B: Kana + Meaning -> Write Kanji)
+  const handleCheckWrittenKanji = useCallback(() => {
+    if (!currentCard || isFlipped) return;
+    const normalizedInput = typedKanji.trim().replace(/\s+/g, '');
+    const normalizedTarget = currentCard.kanji.trim().replace(/\s+/g, '');
+    if (normalizedInput) {
+      setWriteChecked(normalizedInput === normalizedTarget ? 'exact' : 'wrong');
+    } else {
+      setWriteChecked(null);
+    }
+    flipCard(true);
+  }, [currentCard, isFlipped, typedKanji, flipCard]);
+
+  // Test Mode Rating (Long-Term SM-2 without 4-word <1m loop!)
+  const handleRateTest = useCallback(
+    (rating: ReviewRating) => {
+      if (!currentCard || !currentTestItem || swipeAnim) return;
 
       if (typeof navigator !== 'undefined' && navigator.vibrate) {
-        navigator.vibrate(rating === 1 ? [18, 30, 18] : 15);
-      }
-
-      if (settings.humorEnabled) {
-        setQuip(getRatingQuip(rating));
+        navigator.vibrate(rating === 1 ? [18, 28, 18] : 14);
       }
 
       setSwipeAnim(rating === 1 ? 'left' : 'right');
@@ -265,553 +503,445 @@ export function StudyTab({
       setTimeout(() => {
         onReviewCard(currentCard.id, rating);
 
-        setSessionQueue((prev) => {
+        if (rating === 1) {
+          setMissedItems((prev) => [...prev, currentTestItem]);
+        }
+
+        setTestQueue((prev) => {
           const rest = prev.slice(1);
-          if (rating === 1) {
-            const insertAt = Math.min(2, rest.length);
-            const next = [...rest];
-            next.splice(insertAt, 0, currentCard.id);
-            return next;
-          }
-          setSessionCompleted((c) => c + 1);
-          if (rest.length === 0) {
-            setShowConfetti(true);
-          }
+          if (rest.length === 0) setShowConfetti(true);
           return rest;
         });
-
-        setIsFlipped(false);
-        setSwipeAnim(null);
-        setDragOffsetX(0);
-      }, 190);
+        setTestDone((d) => d + 1);
+        resetCardInteraction();
+      }, 170);
     },
-    [currentCard, swipeAnim, settings.humorEnabled, onReviewCard]
+    [currentCard, currentTestItem, swipeAnim, onReviewCard]
   );
 
+  // Keyboard shortcuts
   useEffect(() => {
-    if (!activeDeckSession) return;
+    if (!activeDecks) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (
+      const isInput =
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
+          target.tagName === 'SELECT');
+
+      if (!currentCard) return;
+
+      if (isInput) {
+        if (
+          e.key === 'Enter' &&
+          phase === 'test' &&
+          currentTestItem?.dir === 'meaning_to_kanji' &&
+          !isFlipped
+        ) {
+          e.preventDefault();
+          handleCheckWrittenKanji();
+        }
         return;
       }
-      if (!currentCard) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
-        setIsFlipped((f) => !f);
+        flipCard();
       } else if (e.key.toLowerCase() === 'a') {
         e.preventDefault();
         void playCurrentAudio(currentCard);
-      } else if (isFlipped && ['1', '2', '3', '4'].includes(e.key)) {
+      } else if (phase === 'learn') {
+        if (e.key === 'ArrowRight' || (e.key === 'Enter' && isFlipped)) {
+          e.preventDefault();
+          handleLearnNext(false);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleLearnPrev();
+        }
+      } else if (phase === 'test' && isFlipped && ['1', '2', '3', '4'].includes(e.key)) {
         e.preventDefault();
-        handleRate(Number(e.key) as ReviewRating);
+        handleRateTest(Number(e.key) as ReviewRating);
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeDeckSession, currentCard, isFlipped, handleRate, playCurrentAudio]);
-
-  const handleGenerateMiniStory = async () => {
-    if (!settings.geminiApiKey.trim()) {
-      onNotify('error', 'Avval ⚙️ Sozlamalar da Gemini API kalitini kiriting.');
-      onOpenSettings();
-      return;
-    }
-
-    const pool =
-      storyDeck === 'Barchasi'
-        ? cards
-        : cards.filter((c) => (c.deck || 'Umumiy') === storyDeck);
-
-    if (pool.length === 0) {
-      onNotify('error', 'Tanlangan bo‘limda so‘zlar yo‘q.');
-      return;
-    }
-
-    // Prioritize due / learning / new words, shuffled lightly for variety
-    const sorted = [...pool].sort((a, b) => {
-      const aDue = isCardDue(a) ? 0 : 1;
-      const bDue = isCardDue(b) ? 0 : 1;
-      if (aDue !== bDue) return aDue - bDue;
-      return Math.random() - 0.5;
-    });
-
-    const chosen = sorted.slice(0, 10).map((c) => ({
-      kanji: c.kanji,
-      meaning: c.meaning,
-    }));
-
-    setIsGeneratingStory(true);
-    try {
-      const res = await generateMiniStoryWithGemini(
-        chosen,
-        storyStyle,
-        settings.geminiApiKey,
-        settings.geminiModel,
-        (resolved) => {
-          onModelResolved(resolved);
-          onNotify('info', `Faol model avtomatik tanlandi: ${resolved}`);
-        }
-      );
-
-      const newStory: MiniStory = {
-        id: createUuid(),
-        style: storyStyle,
-        deck: storyDeck,
-        titleJa: res.titleJa,
-        titleUz: res.titleUz,
-        sentences: res.sentences,
-        usedWords: res.usedWords.length > 0 ? res.usedWords : chosen.map((w) => w.kanji),
-        createdAt: new Date().toISOString(),
-      };
-
-      const nextStories = [newStory, ...stories].slice(0, 10);
-      setStories(nextStories);
-      saveStoriesLocal(nextStories);
-      setSelectedStoryId(newStory.id);
-      onNotify('success', '5–6 gapli mini matn tayyor bo‘ldi! 🦇📖');
-    } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'Matn yaratib bo‘lmadi.');
-    } finally {
-      setIsGeneratingStory(false);
-    }
-  };
-
-  const activeStory = useMemo(() => {
-    if (stories.length === 0) return null;
-    return stories.find((s) => s.id === selectedStoryId) || stories[0];
-  }, [stories, selectedStoryId]);
-
-  const handleSpeakStory = async (story: MiniStory) => {
-    setSpeakingSentenceIdx('all');
-    try {
-      const fullJa = story.sentences.map((s) => s.ja).join(' ');
-      await onSpeak(fullJa);
-    } finally {
-      setSpeakingSentenceIdx(null);
-    }
-  };
-
-  const handleSpeakSentence = async (text: string, idx: number) => {
-    setSpeakingSentenceIdx(idx);
-    try {
-      await onSpeak(text);
-    } finally {
-      setSpeakingSentenceIdx(null);
-    }
-  };
+  }, [
+    activeDecks,
+    currentCard,
+    phase,
+    currentTestItem,
+    isFlipped,
+    flipCard,
+    playCurrentAudio,
+    handleLearnNext,
+    handleLearnPrev,
+    handleRateTest,
+    handleCheckWrittenKanji,
+  ]);
 
   if (cards.length === 0) {
     return (
-      <div className="space-y-6">
-        <EmptyState
-          onGoAdd={onGoAdd}
-          onOpenSettings={onOpenSettings}
-          hasGoogleUser={hasGoogleUser}
-          onGoogleSignIn={onGoogleSignIn}
-          humorEnabled={settings.humorEnabled}
-        />
-        <JapanExploreHub
-          cards={cards}
-          onSpeak={onSpeak}
-          onAddCard={onAddCard}
-          onNotify={onNotify}
-        />
-      </div>
+      <EmptyState
+        onGoAdd={onGoAdd}
+        onOpenSettings={onOpenSettings}
+        hasGoogleUser={hasGoogleUser}
+        onGoogleSignIn={onGoogleSignIn}
+        humorEnabled={settings.humorEnabled}
+      />
     );
   }
 
-  const dailyGoal = Math.max(1, settings.dailyGoal || 20);
+  const dailyGoal = Math.max(1, settings.dailyGoal || 150);
   const dailyPct = Math.min(100, Math.round((todayReviews / dailyGoal) * 100));
-  const dailyQuote = getBatmanQuote();
+  const dailyQuote = getNightKnightQuote();
 
   // =========================================================================
-  // VIEW 1: HOME HUB (Simple Stats + Decks + 5-6 Sentence Mini Stories/News)
+  // VIEW 1: macOS HOME HUB (Overview Stats + Multi-Deck Selector + Clean Actions)
   // =========================================================================
-  if (activeDeckSession === null) {
+  if (activeDecks === null) {
     return (
-      <div className="space-y-4 animate-pop-in">
-        {/* Atmospheric Batman Motivation + Simple Stats Card */}
-        <section className="bat-card bat-signal-glow relative overflow-hidden rounded-3xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] p-4 sm:p-5 space-y-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="space-y-1 min-w-0">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#d4a64a]/15 text-[#9c6e1b] dark:text-[#e4bb67] text-[11px] font-bold">
-                <BatEmblem className="w-3.5 h-2.5" />
-                <span>{dailyQuote.tag}</span>
-              </div>
-              {settings.humorEnabled && (
-                <p className="text-xs sm:text-sm font-medium text-[#3b3f48] dark:text-[#d7d5cd] leading-relaxed pt-1">
+      <div className="space-y-5 animate-pop-in">
+        {/* Summary Stats Card */}
+        <section className="mac-card rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] p-4 sm:p-5 space-y-4">
+          {settings.humorEnabled && (
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-black/[0.06] dark:border-white/[0.07]">
+              <div className="flex items-center gap-2 min-w-0">
+                <NightKnightEmblem className="w-4 h-4 text-[#007aff] dark:text-[#0a84ff] shrink-0" />
+                <p className="text-xs text-[#6e6e73] dark:text-[#9898a6] truncate">
                   «{dailyQuote.quote}»
                 </p>
-              )}
+              </div>
+              <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-black/[0.05] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#9898a6] shrink-0">
+                {dailyQuote.tag}
+              </span>
             </div>
-            <div className="animate-bat-glide shrink-0 w-10 h-10 rounded-2xl bg-[#171b24] dark:bg-[#0f1218] border border-[#d4a64a]/30 flex items-center justify-center text-[#d4a64a]">
-              <BatEmblem className="w-6 h-4" />
-            </div>
-          </div>
+          )}
 
-          {/* 4 Simple Stats */}
-          <div className="grid grid-cols-4 gap-2">
-            <div className="p-2.5 rounded-2xl bg-[#f3efe6] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836] text-center">
-              <div className="text-lg sm:text-xl font-extrabold text-[#c5584e] dark:text-[#e58a81]">
-                {overallStats.due}
+          {/* 4 Clean macOS KPI Tiles */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.05] dark:border-white/[0.06]">
+              <div className="tabular-nums text-xl sm:text-2xl font-bold text-[#007aff] dark:text-[#409cff]">
+                {overallStats.newCount}
               </div>
-              <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#8f96a4] font-medium truncate">
-                Navbatda
-              </div>
-            </div>
-            <div className="p-2.5 rounded-2xl bg-[#f3efe6] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836] text-center">
-              <div className="text-lg sm:text-xl font-extrabold text-[#b58428] dark:text-[#e4bb67]">
-                {overallStats.learning}
-              </div>
-              <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#8f96a4] font-medium truncate">
-                O‘rganilmoqda
+              <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#9898a6] mt-0.5">
+                Yangi (O‘rganish)
               </div>
             </div>
-            <div className="p-2.5 rounded-2xl bg-[#f3efe6] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836] text-center">
-              <div className="text-lg sm:text-xl font-extrabold text-[#2f855a] dark:text-[#68c798]">
-                {overallStats.mastered}
+
+            <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.05] dark:border-white/[0.06]">
+              <div className="tabular-nums text-xl sm:text-2xl font-bold text-[#c96a00] dark:text-[#ff9f0a]">
+                {overallStats.dueReview}
               </div>
-              <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#8f96a4] font-medium truncate">
-                Yodlangan
+              <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#9898a6] mt-0.5">
+                Test navbatida
               </div>
             </div>
-            <div className="p-2.5 rounded-2xl bg-[#f3efe6] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836] text-center">
-              <div className="text-lg sm:text-xl font-extrabold">
+
+            <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.05] dark:border-white/[0.06]">
+              <div className="tabular-nums text-xl sm:text-2xl font-bold text-[#248a3d] dark:text-[#30d158]">
+                {overallStats.longTerm}
+              </div>
+              <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#9898a6] mt-0.5">
+                Uzoq muddat (14+ kun)
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.05] dark:border-white/[0.06]">
+              <div className="tabular-nums text-xl sm:text-2xl font-bold">
                 {overallStats.total}
-                <span className="text-[11px] font-semibold text-[#2f855a] dark:text-[#68c798] ml-0.5">
-                  ({overallStats.masteredPct}%)
+                <span className="text-xs font-semibold text-[#248a3d] dark:text-[#30d158] ml-1">
+                  ({overallStats.longTermPct}%)
                 </span>
               </div>
-              <div className="text-[10px] sm:text-xs text-[#6c707a] dark:text-[#8f96a4] font-medium truncate">
-                Jami
+              <div className="text-[11px] font-medium text-[#6e6e73] dark:text-[#9898a6] mt-0.5">
+                Jami so‘zlar
               </div>
             </div>
           </div>
 
-          {/* Daily Goal Bar */}
-          <div className="flex items-center gap-3 pt-0.5">
-            <Target className="w-4 h-4 text-[#2f855a] dark:text-[#68c798] shrink-0" />
-            <div className="flex-1 space-y-1">
-              <div className="flex items-center justify-between text-[11px] font-semibold">
-                <span className="text-[#5a5e67] dark:text-[#9ca3af]">Kunlik patrul maqsadi</span>
-                <span className="text-[#2f855a] dark:text-[#68c798]">
-                  {todayReviews} / {dailyGoal} ({dailyPct}%)
-                </span>
-              </div>
-              <div className="w-full h-1.5 rounded-full bg-[#e2dccf] dark:bg-[#222836] overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#d4a64a] to-[#3b9b6d] transition-all duration-300"
-                  style={{ width: `${dailyPct}%` }}
-                />
+          {/* Optional Daily Goal or Quiet Counter */}
+          {settings.dailyGoalEnabled ? (
+            <div className="flex items-center gap-3 pt-1">
+              <Target className="w-4 h-4 text-[#248a3d] dark:text-[#30d158] shrink-0" />
+              <div className="flex-1 space-y-1">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span className="text-[#6e6e73] dark:text-[#9898a6]">
+                    Bugungi maqsad
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums font-semibold text-[#248a3d] dark:text-[#30d158]">
+                      {todayReviews} / {dailyGoal} ({dailyPct}%)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="text-[11px] text-[#007aff] dark:text-[#409cff] hover:underline"
+                    >
+                      Tahrirlash
+                    </button>
+                  </div>
+                </div>
+                <div className="w-full h-1.5 rounded-full bg-black/[0.07] dark:bg-white/[0.08] overflow-hidden">
+                  <div
+                    className="h-full bg-[#30d158] transition-all duration-300"
+                    style={{ width: `${dailyPct}%` }}
+                  />
+                </div>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="flex items-center justify-between text-xs text-[#6e6e73] dark:text-[#9898a6] pt-0.5">
+              <span className="tabular-nums">
+                Bugungi mashqlar: <strong className="text-[#1d1d1f] dark:text-[#f5f5f7]">{todayReviews}</strong> ta
+              </span>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="text-[#007aff] dark:text-[#409cff] hover:underline font-medium"
+              >
+                Maqsad qo‘yish (ixtiyoriy)
+              </button>
+            </div>
+          )}
         </section>
 
-        {/* Decks Section */}
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-sm font-extrabold tracking-tight flex items-center gap-2">
-              <Layers className="w-4 h-4 text-[#b58428] dark:text-[#d4a64a]" />
-              Bo‘limlar (Decks)
-            </h2>
-            {overallStats.due > 0 && (
+        {/* Multi-Deck Launcher Bar (when 1+ decks checked) */}
+        {selectedDecks.length > 0 && (
+          <section className="animate-pop-in mac-card rounded-2xl bg-white dark:bg-[#1e2330] border border-[#007aff]/35 dark:border-[#0a84ff]/40 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-bold flex items-center gap-2">
+                  <span className="px-2 py-0.5 rounded-md bg-[#007aff] dark:bg-[#0a84ff] text-white text-xs tabular-nums">
+                    {selectedDecks.length} ta bo‘lim
+                  </span>
+                  <span className="tabular-nums">
+                    Jami {selectedDeckStats.total} ta so‘z tanlandi
+                  </span>
+                </div>
+                <p className="text-xs text-[#6e6e73] dark:text-[#9898a6] mt-0.5 tabular-nums">
+                  Yangi: {selectedDeckStats.newCount} • Testga tayyor: {selectedDeckStats.due}
+                </p>
+              </div>
+
               <button
-                onClick={() => startDeckSession('Barchasi', false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#d4a64a] hover:bg-[#c5963a] text-[#0f1218] text-xs font-extrabold shadow-sm active:scale-95 transition-all"
+                type="button"
+                onClick={() => setSelectedDecks([])}
+                className="text-xs font-semibold text-[#6e6e73] dark:text-[#9898a6] hover:text-[#ff453a]"
               >
-                <Play className="w-3 h-3 fill-current" />
-                Hammasini boshlash ({overallStats.due})
+                Tozalash
               </button>
-            )}
+            </div>
+
+            {/* Flexible session word limit */}
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-[#6e6e73] dark:text-[#9898a6] font-medium mr-1">
+                Soni:
+              </span>
+              {[
+                { label: 'Hammasi', val: 0 },
+                { label: '50', val: 50 },
+                { label: '100', val: 100 },
+                { label: '150', val: 150 },
+              ].map((opt) => (
+                <button
+                  key={opt.val}
+                  type="button"
+                  onClick={() => {
+                    setSessionLimit(opt.val);
+                    setCustomLimitText(opt.val > 0 ? String(opt.val) : '');
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-semibold border transition-colors ${
+                    sessionLimit === opt.val
+                      ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white border-transparent'
+                      : 'bg-[#f2f2f7] dark:bg-[#12141a] border-black/[0.06] dark:border-white/[0.08]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+              <input
+                type="number"
+                min={1}
+                max={2000}
+                placeholder="Boshqa"
+                value={customLimitText}
+                onChange={(e) => {
+                  setCustomLimitText(e.target.value);
+                  const n = Number(e.target.value);
+                  setSessionLimit(Number.isFinite(n) && n > 0 ? Math.round(n) : 0);
+                }}
+                className="w-20 px-2.5 py-1 rounded-lg bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.08] dark:border-white/[0.1] text-xs font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-[#007aff]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => startSession(selectedDecks, 'learn')}
+                className="py-2.5 px-4 rounded-xl bg-[#f2f2f7] dark:bg-[#2a3040] hover:bg-black/10 dark:hover:bg-white/15 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all"
+              >
+                <BookOpenCheck className="w-4 h-4 text-[#007aff] dark:text-[#409cff]" />
+                O‘rganishni boshlash
+              </button>
+              <button
+                type="button"
+                onClick={() => startSession(selectedDecks, 'test', true)}
+                className="py-2.5 px-4 rounded-xl bg-[#007aff] hover:bg-[#006be0] dark:bg-[#0a84ff] text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-sm transition-all"
+              >
+                <GraduationCap className="w-4 h-4" />
+                Testni boshlash
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Decks Section */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div>
+              <h2 className="text-sm sm:text-base font-bold tracking-tight flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#007aff] dark:text-[#0a84ff]" />
+                Bo‘limlar (Decks)
+              </h2>
+              <p className="text-[11px] text-[#6e6e73] dark:text-[#9898a6]">
+                Bir nechta bo‘limni belgilab birdaniga o‘rganing yoki test qiling
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {overallStats.newCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => startSession(['__ALL__'], 'learn')}
+                  className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.1] hover:border-[#007aff]/40 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <BookOpenCheck className="w-3.5 h-3.5 text-[#007aff] dark:text-[#409cff]" />
+                  Yangi ({overallStats.newCount})
+                </button>
+              )}
+              {overallStats.due > 0 && (
+                <button
+                  type="button"
+                  onClick={() => startSession(['__ALL__'], 'test')}
+                  className="px-3 py-1.5 rounded-xl bg-[#007aff] hover:bg-[#006be0] dark:bg-[#0a84ff] text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  Navbatdagi test ({overallStats.due})
+                </button>
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {deckSummaries.map((deck, idx) => {
               const Icon = DECK_ICONS[idx % DECK_ICONS.length];
-              const pct = deck.total > 0 ? Math.round((deck.mastered / deck.total) * 100) : 0;
+              const pct = deck.total > 0 ? Math.round((deck.longTerm / deck.total) * 100) : 0;
+              const isSelected = selectedDecks.includes(deck.name);
 
               return (
                 <div
                   key={deck.name}
-                  onClick={() => startDeckSession(deck.name, deck.due === 0)}
-                  className="bat-card group cursor-pointer rounded-2xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] hover:border-[#d4a64a]/60 p-4 transition-all active:scale-[0.99] space-y-3"
+                  className={`mac-card rounded-2xl bg-white dark:bg-[#181b22] border p-4 transition-all space-y-3 ${
+                    isSelected
+                      ? 'border-[#007aff] dark:border-[#0a84ff] ring-2 ring-[#007aff]/15'
+                      : 'border-black/[0.07] dark:border-white/[0.08] hover:border-black/15 dark:hover:border-white/15'
+                  }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-[#d4a64a]/14 text-[#9c6e1b] dark:text-[#e4bb67] flex items-center justify-center shrink-0">
+                    <div
+                      onClick={() => toggleDeckSelection(deck.name)}
+                      className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+                    >
+                      <button
+                        type="button"
+                        aria-label={`${deck.name} ni tanlash`}
+                        className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                          isSelected
+                            ? 'bg-[#007aff] dark:bg-[#0a84ff] border-transparent text-white'
+                            : 'border-black/20 dark:border-white/20 bg-transparent'
+                        }`}
+                      >
+                        {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                      </button>
+
+                      <div className="w-9 h-9 rounded-xl bg-[#007aff]/10 dark:bg-[#0a84ff]/14 text-[#007aff] dark:text-[#409cff] flex items-center justify-center shrink-0">
                         <Icon className="w-4 h-4" />
                       </div>
+
                       <div className="min-w-0">
-                        <h3 className="font-bold text-sm truncate group-hover:text-[#b58428] dark:group-hover:text-[#d4a64a] transition-colors">
-                          {deck.name}
-                        </h3>
-                        <p className="text-[11px] text-[#6c707a] dark:text-[#8f96a4]">
-                          {deck.total} ta so‘z • {pct}% yodlangan
+                        <h3 className="font-bold text-sm truncate">{deck.name}</h3>
+                        <p className="text-[11px] text-[#6e6e73] dark:text-[#9898a6] tabular-nums">
+                          {deck.total} ta so‘z • {pct}% uzoq muddatda
                         </p>
                       </div>
                     </div>
 
                     {deck.due > 0 ? (
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-[#c5584e]/14 text-[#b5483e] dark:text-[#e58a81] shrink-0">
+                      <span className="tabular-nums px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#ff9f0a]/14 text-[#b25000] dark:text-[#ff9f0a] shrink-0">
                         {deck.due} navbatda
                       </span>
                     ) : (
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#3b9b6d]/14 text-[#2b7d56] dark:text-[#68c798] shrink-0">
-                        Tayyor ✓
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#30d158]/14 text-[#248a3d] dark:text-[#30d158] shrink-0">
+                        Tayyor
                       </span>
                     )}
                   </div>
 
-                  <div className="w-full h-1.5 rounded-full bg-[#e6e0d4] dark:bg-[#222836] overflow-hidden">
+                  {/* Progress bar */}
+                  <div className="w-full h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
                     <div
-                      className="h-full bg-[#3b9b6d] dark:bg-[#5cc490] transition-all duration-300"
+                      className="h-full bg-[#30d158] transition-all duration-300"
                       style={{ width: `${pct}%` }}
                     />
+                  </div>
+
+                  {/* Separated Learn vs Test Actions per Deck */}
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => startSession([deck.name], 'learn')}
+                      className="py-2 px-3 rounded-xl bg-[#f2f2f7] dark:bg-[#222630] hover:bg-black/8 dark:hover:bg-white/10 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <BookOpenCheck className="w-3.5 h-3.5 text-[#007aff] dark:text-[#409cff]" />
+                      O‘rganish
+                      {deck.newCount > 0 && (
+                        <span className="tabular-nums text-[10px] px-1.5 rounded-full bg-[#007aff]/12 text-[#007aff] dark:text-[#409cff]">
+                          {deck.newCount}
+                        </span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => startSession([deck.name], 'test', deck.due === 0)}
+                      className="py-2 px-3 rounded-xl bg-[#007aff]/10 dark:bg-[#0a84ff]/15 hover:bg-[#007aff]/18 dark:hover:bg-[#0a84ff]/25 text-[#007aff] dark:text-[#409cff] text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5" />
+                      Test qilish
+                    </button>
                   </div>
                 </div>
               );
             })}
           </div>
         </section>
-
-        {/* Authentic Real Japan Hub: Live NHK News, Proverbs & Facts (Zero AI) */}
-        <JapanExploreHub
-          cards={cards}
-          onSpeak={onSpeak}
-          onAddCard={onAddCard}
-          onNotify={onNotify}
-        />
-
-        {/* Optional Deck-based Practice Story Generator (5-6 Sentences) */}
-        <section className="bat-card rounded-3xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] p-4 sm:p-5 space-y-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2">
-                <BookOpenText className="w-4 h-4 text-[#b58428] dark:text-[#d4a64a]" />
-                Bo‘lim so‘zlaringizdan 5–6 gapli Mashq Matni
-              </h2>
-              <p className="text-xs text-[#6c707a] dark:text-[#8f96a4] mt-0.5">
-                O‘z kartalaringizdagi so‘zlarni qisqa hikoya yoki yangilik ichida takrorlash uchun.
-              </p>
-            </div>
-          </div>
-
-          {/* Generator Controls */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex p-1 rounded-xl bg-[#efeae0] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836]">
-              <button
-                type="button"
-                onClick={() => setStoryStyle('story')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
-                  storyStyle === 'story'
-                    ? 'bg-[#faf8f3] dark:bg-[#1d222e] text-[#9c6e1b] dark:text-[#e4bb67] shadow-sm'
-                    : 'text-[#6c707a] dark:text-[#8f96a4]'
-                }`}
-              >
-                <BookOpenText className="w-3.5 h-3.5" />
-                Hikoya
-              </button>
-              <button
-                type="button"
-                onClick={() => setStoryStyle('news')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
-                  storyStyle === 'news'
-                    ? 'bg-[#faf8f3] dark:bg-[#1d222e] text-[#9c6e1b] dark:text-[#e4bb67] shadow-sm'
-                    : 'text-[#6c707a] dark:text-[#8f96a4]'
-                }`}
-              >
-                <Newspaper className="w-3.5 h-3.5" />
-                Yangilik
-              </button>
-            </div>
-
-            <select
-              value={storyDeck}
-              onChange={(e) => setStoryDeck(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-[#f3efe6] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836] text-xs font-semibold focus:outline-none"
-            >
-              <option value="Barchasi">Bo‘lim: Barchasi</option>
-              {deckSummaries.map((d) => (
-                <option key={d.name} value={d.name}>
-                  Bo‘lim: {d.name}
-                </option>
-              ))}
-            </select>
-
-            <button
-              type="button"
-              onClick={() => void handleGenerateMiniStory()}
-              disabled={isGeneratingStory}
-              className="ml-auto w-full sm:w-auto px-4 py-2.5 rounded-xl bg-[#d4a64a] hover:bg-[#c5963a] disabled:opacity-60 text-[#0f1218] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all"
-            >
-              {isGeneratingStory ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Batkompyuter yozyapti...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  5–6 gapli matn yaratish
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Story History Pills */}
-          {stories.length > 1 && (
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-              {stories.map((st) => (
-                <button
-                  key={st.id}
-                  onClick={() => setSelectedStoryId(st.id)}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${
-                    activeStory?.id === st.id
-                      ? 'bg-[#d4a64a]/18 border-[#d4a64a]/50 text-[#9c6e1b] dark:text-[#e4bb67]'
-                      : 'bg-[#f3efe6] dark:bg-[#11151d] border-[#e2dccf] dark:border-[#222836] text-[#6c707a] dark:text-[#8f96a4]'
-                  }`}
-                >
-                  {st.style === 'news' ? '📰' : '📖'} {st.titleUz}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Active Mini Story Display */}
-          {activeStory && (
-            <div className="animate-pop-in rounded-2xl bg-[#f3efe6] dark:bg-[#11151d] border border-[#e2dccf] dark:border-[#222836] p-4 space-y-3.5">
-              <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#e2dccf] dark:border-[#222836]">
-                <div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#b58428] dark:text-[#d4a64a]">
-                    {activeStory.style === 'news' ? '📰 Tokio Mini-Yangiligi' : '📖 Tungi Mini-Hikoya'} •{' '}
-                    {activeStory.deck}
-                  </span>
-                  <h3 className="font-jp font-black text-base sm:text-lg mt-0.5">
-                    {activeStory.titleJa}
-                  </h3>
-                  <p className="text-xs text-[#6c707a] dark:text-[#8f96a4]">
-                    {activeStory.titleUz}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => void handleSpeakStory(activeStory)}
-                  className={`shrink-0 px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
-                    speakingSentenceIdx === 'all'
-                      ? 'bg-[#d4a64a] text-[#0f1218]'
-                      : 'bg-[#d4a64a]/15 hover:bg-[#d4a64a]/25 text-[#9c6e1b] dark:text-[#e4bb67]'
-                  }`}
-                >
-                  <Volume2 className="w-3.5 h-3.5" />
-                  Eshitish
-                </button>
-              </div>
-
-              {/* Toggle Reading & Uzbek Translation */}
-              <div className="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => setShowStoryReading((v) => !v)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 ${
-                    showStoryReading
-                      ? 'bg-[#5a6ad4]/12 border-[#5a6ad4]/35 text-[#4655b8] dark:text-[#98a4f2]'
-                      : 'bg-[#faf8f3] dark:bg-[#171b24] border-[#e2dccf] dark:border-[#262c3a] text-[#6c707a]'
-                  }`}
-                >
-                  {showStoryReading ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                  かな O‘qilishi
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowStoryUz((v) => !v)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border inline-flex items-center gap-1 ${
-                    showStoryUz
-                      ? 'bg-[#3b9b6d]/12 border-[#3b9b6d]/35 text-[#2b7d56] dark:text-[#68c798]'
-                      : 'bg-[#faf8f3] dark:bg-[#171b24] border-[#e2dccf] dark:border-[#262c3a] text-[#6c707a]'
-                  }`}
-                >
-                  <Languages className="w-3 h-3" />
-                  O‘zbekcha tarjima
-                </button>
-              </div>
-
-              {/* 5-6 Sentences */}
-              <div className="space-y-2.5">
-                {activeStory.sentences.map((sent, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3 rounded-xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e6e0d4] dark:border-[#222836] flex items-start justify-between gap-2.5"
-                  >
-                    <div className="space-y-1 flex-1 min-w-0">
-                      <p className="font-jp text-sm sm:text-base leading-relaxed font-medium">
-                        {highlightVocabulary(sent.ja, activeStory.usedWords)}
-                      </p>
-                      {showStoryReading && sent.reading && (
-                        <p className="font-jp text-xs text-[#6c707a] dark:text-[#8f96a4] leading-relaxed">
-                          {sent.reading}
-                        </p>
-                      )}
-                      {showStoryUz && sent.uz && (
-                        <p className="text-xs text-[#2f855a] dark:text-[#68c798] leading-relaxed pt-0.5">
-                          {sent.uz}
-                        </p>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void handleSpeakSentence(sent.ja, idx)}
-                      className={`shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
-                        speakingSentenceIdx === idx
-                          ? 'bg-[#d4a64a] text-[#0f1218]'
-                          : 'bg-[#efeae0] dark:bg-[#222836] text-[#6c707a] dark:text-[#9ca3af] hover:text-[#d4a64a]'
-                      }`}
-                      aria-label="Gapni eshitish"
-                    >
-                      <Volume2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {/* Used Words */}
-              {activeStory.usedWords.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  <span className="text-[11px] text-[#6c707a] dark:text-[#8f96a4] font-semibold">
-                    Ishlatilgan so‘zlar:
-                  </span>
-                  {activeStory.usedWords.map((w, i) => (
-                    <span
-                      key={i}
-                      onClick={() => void onSpeak(w)}
-                      className="font-jp cursor-pointer px-2 py-0.5 rounded-md bg-[#d4a64a]/14 text-[#9c6e1b] dark:text-[#e4bb67] text-[11px] font-bold"
-                    >
-                      {w}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </section>
       </div>
     );
   }
 
   // =========================================================================
-  // VIEW 2: ACTIVE FLASHCARD SESSION
+  // VIEW 2: ACTIVE SESSION (SEPARATED O'RGANISH vs 2-TOMONLAMA TEST)
   // =========================================================================
+  const deckTitleLabel = activeDecks.includes('__ALL__')
+    ? 'Barcha bo‘limlar'
+    : activeDecks.length === 1
+    ? activeDecks[0]
+    : `${activeDecks.length} ta bo‘lim`;
+
+  const currentExamples: ExampleSentence[] = currentCard ? getCardExamples(currentCard) : [];
+
   const sm2Previews = currentCard
     ? RATING_CONFIG.map((cfg) => ({
         ...cfg,
@@ -819,58 +949,92 @@ export function StudyTab({
       }))
     : [];
 
+  const isKanjiWriteMode = phase === 'test' && currentTestItem?.dir === 'meaning_to_kanji';
+
   return (
     <div className="space-y-3.5 animate-pop-in">
-      {/* Top Session Bar: Back to Home Decks + Toggles */}
+      {/* Top Bar: Back + Phase Switcher + Toggles */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
-          onClick={() => setActiveDeckSession(null)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] hover:border-[#d4a64a]/50 text-xs font-bold transition-colors"
+          type="button"
+          onClick={() => setActiveDecks(null)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.1] hover:border-[#007aff]/40 text-xs font-semibold transition-colors"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Bo‘limlar</span>
-          <span className="text-[#b58428] dark:text-[#d4a64a]">• {activeDeckSession}</span>
+          <span className="text-[#007aff] dark:text-[#409cff]">• {deckTitleLabel}</span>
         </button>
 
-        <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+        {/* Separated Learn vs Test Phase Switcher */}
+        <div className="inline-flex p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]">
           <button
-            onClick={() => onUpdateSettings({ showReading: !settings.showReading })}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-              settings.showReading
-                ? 'bg-[#5a6ad4]/12 border-[#5a6ad4]/30 text-[#4655b8] dark:text-[#98a4f2]'
-                : 'bg-[#faf8f3] dark:bg-[#171b24] border-[#e2dccf] dark:border-[#262c3a] text-[#6c707a] dark:text-[#959ca8]'
+            type="button"
+            onClick={() => switchPhaseInsideSession('learn')}
+            className={`px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+              phase === 'learn'
+                ? 'bg-white dark:bg-[#2a2e39] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
+                : 'text-[#6e6e73] dark:text-[#9898a6]'
             }`}
           >
-            {settings.showReading ? (
-              <Eye className="w-3.5 h-3.5" />
-            ) : (
-              <EyeOff className="w-3.5 h-3.5" />
-            )}
-            <span>かな: {settings.showReading ? 'Ko‘rinadi' : 'Yashirin'}</span>
+            <BookOpenCheck className="w-3.5 h-3.5 text-[#007aff] dark:text-[#409cff]" />
+            O‘rganish
           </button>
+          <button
+            type="button"
+            onClick={() => switchPhaseInsideSession('test')}
+            className={`px-3 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+              phase === 'test'
+                ? 'bg-white dark:bg-[#2a2e39] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
+                : 'text-[#6e6e73] dark:text-[#9898a6]'
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5 text-[#30d158]" />
+            Test
+          </button>
+        </div>
+
+        {/* Speed + Auto-ovoz + Kana Controls */}
+        <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+          {!isKanjiWriteMode && (
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ showReading: !settings.showReading })}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
+                settings.showReading
+                  ? 'bg-[#5e5ce6]/12 border-[#5e5ce6]/30 text-[#5856d6] dark:text-[#8e8cff]'
+                  : 'bg-white dark:bg-[#181b22] border-black/[0.08] dark:border-white/[0.1] text-[#6e6e73] dark:text-[#9898a6]'
+              }`}
+            >
+              {settings.showReading ? (
+                <Eye className="w-3.5 h-3.5" />
+              ) : (
+                <EyeOff className="w-3.5 h-3.5" />
+              )}
+              <span>かな</span>
+            </button>
+          )}
 
           <button
+            type="button"
             onClick={() =>
               onUpdateSettings({ ttsSpeed: settings.ttsSpeed === 1 ? 0.85 : 1 })
             }
-            title="Ovoz tezligi"
-            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
-              settings.ttsSpeed === 0.85
-                ? 'bg-[#d4a64a]/14 border-[#d4a64a]/35 text-[#9c6e1b] dark:text-[#e4bb67]'
-                : 'bg-[#faf8f3] dark:bg-[#171b24] border-[#e2dccf] dark:border-[#262c3a] text-[#6c707a] dark:text-[#959ca8]'
-            }`}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.1] text-[#6e6e73] dark:text-[#d1d1d6]"
+            title="Talaffuz tezligi"
           >
             <Gauge className="w-3.5 h-3.5" />
-            <span>{settings.ttsSpeed === 0.85 ? '0.85x' : '1.0x'}</span>
+            <span className="tabular-nums">{settings.ttsSpeed === 0.85 ? '0.85x' : '1.0x'}</span>
           </button>
 
           <button
+            type="button"
             onClick={() => onUpdateSettings({ autoPlay: !settings.autoPlay })}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium border transition-colors ${
               settings.autoPlay
-                ? 'bg-[#3b9b6d]/12 border-[#3b9b6d]/30 text-[#2b7d56] dark:text-[#68c798]'
-                : 'bg-[#faf8f3] dark:bg-[#171b24] border-[#e2dccf] dark:border-[#262c3a] text-[#6c707a] dark:text-[#959ca8]'
+                ? 'bg-[#30d158]/12 border-[#30d158]/30 text-[#248a3d] dark:text-[#30d158]'
+                : 'bg-white dark:bg-[#181b22] border-black/[0.08] dark:border-white/[0.1] text-[#6e6e73] dark:text-[#9898a6]'
             }`}
+            title="Karta o‘girilganda avtomatik talaffuz"
           >
             {settings.autoPlay ? (
               <Volume2 className="w-3.5 h-3.5" />
@@ -882,53 +1046,133 @@ export function StudyTab({
         </div>
       </div>
 
-      {/* Batman Quip Pill */}
-      {settings.humorEnabled && quip && currentCard && (
-        <div className="animate-pop-in px-3.5 py-2 rounded-2xl bg-[#d4a64a]/10 border border-[#d4a64a]/25 text-xs sm:text-sm text-[#8a6115] dark:text-[#e4bb67] flex items-center gap-2">
-          <BatEmblem className="w-4 h-3 shrink-0" />
-          <span>{quip}</span>
+      {/* Mode Sub-Bar: Learn Filter OR 2-Way Test Direction Switcher */}
+      {phase === 'learn' ? (
+        <div className="flex items-center justify-between gap-2 px-1">
+          <div className="inline-flex p-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.05] text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setLearnFilter('new_first');
+                buildLearnQueue(activeDecks, 'new_first', sessionLimit);
+              }}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                learnFilter === 'new_first'
+                  ? 'bg-white dark:bg-[#242832] shadow-sm text-[#1d1d1f] dark:text-white'
+                  : 'text-[#6e6e73] dark:text-[#9898a6]'
+              }`}
+            >
+              Yangi so‘zlar
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLearnFilter('all');
+                buildLearnQueue(activeDecks, 'all', sessionLimit);
+              }}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                learnFilter === 'all'
+                  ? 'bg-white dark:bg-[#242832] shadow-sm text-[#1d1d1f] dark:text-white'
+                  : 'text-[#6e6e73] dark:text-[#9898a6]'
+              }`}
+            >
+              Hammasi
+            </button>
+          </div>
+          <span className="text-[11px] text-[#6e6e73] dark:text-[#9898a6]">
+            Kartani o‘girib o‘rganing — {'<'}1 daq takrori sizni chalg‘itmaydi
+          </span>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] w-full sm:w-auto">
+            {(
+              [
+                { id: 'both', label: '2 tomonlama' },
+                { id: 'kanji_to_meaning', label: 'Kanji → かな → Ma’no' },
+                { id: 'meaning_to_kanji', label: 'かな + Ma’no → Kanji' },
+              ] as { id: TestDirection; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => handleChangeTestDirection(opt.id)}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-colors inline-flex items-center justify-center gap-1 flex-1 sm:flex-initial ${
+                  testDirection === opt.id
+                    ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
+                    : 'text-[#6e6e73] dark:text-[#9898a6] hover:text-[#1d1d1f] dark:hover:text-white'
+                }`}
+              >
+                {opt.id === 'both' && <ArrowLeftRight className="w-3 h-3" />}
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex p-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.05] text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => buildTestQueue(activeDecks, testDirection, false, sessionLimit)}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                !freeTestMode
+                  ? 'bg-white dark:bg-[#242832] shadow-sm text-[#1d1d1f] dark:text-white'
+                  : 'text-[#6e6e73] dark:text-[#9898a6]'
+              }`}
+            >
+              Navbatdagilar
+            </button>
+            <button
+              type="button"
+              onClick={() => buildTestQueue(activeDecks, testDirection, true, sessionLimit)}
+              className={`px-2.5 py-1 rounded-md transition-colors ${
+                freeTestMode
+                  ? 'bg-white dark:bg-[#242832] shadow-sm text-[#1d1d1f] dark:text-white'
+                  : 'text-[#6e6e73] dark:text-[#9898a6]'
+              }`}
+            >
+              Hammasi
+            </button>
+          </div>
         </div>
       )}
 
+      {/* ACTIVE CARD VIEW */}
       {currentCard ? (
         <div className="space-y-3.5">
-          {/* Session Progress */}
+          {/* Progress */}
           <div className="space-y-1.5 px-1">
-            <div className="flex items-center justify-between text-xs text-[#6c707a] dark:text-[#8f96a4]">
-              <span>
-                {freePracticeMode ? 'Erkin mashq' : 'Mashq progressi'}:{' '}
-                <strong className="text-[#22252c] dark:text-[#e5e3dc]">
-                  {sessionCompleted} /{' '}
-                  {Math.max(sessionTotal, sessionCompleted + activeQueue.length)}
+            <div className="flex items-center justify-between text-xs text-[#6e6e73] dark:text-[#9898a6]">
+              <span className="tabular-nums">
+                {phase === 'learn' ? 'O‘rganish' : 'Test'}:{' '}
+                <strong className="text-[#1d1d1f] dark:text-[#f5f5f7]">
+                  {phase === 'learn' ? learnDone : testDone} /{' '}
+                  {phase === 'learn' ? learnTotal : testTotal}
                 </strong>{' '}
-                ({activeQueue.length} ta qoldi)
+                (
+                {phase === 'learn' ? activeLearnQueue.length : activeTestQueue.length} ta qoldi)
               </span>
-              <span className="hidden sm:inline">Space — ochish • 1–4 — baho • A — ovoz</span>
+              <span className="hidden sm:inline">
+                Space — o‘girish • A — ovoz{' '}
+                {phase === 'learn' ? '• ← / → — yurish' : '• 1–4 — baho'}
+              </span>
             </div>
-            <div className="w-full h-1.5 rounded-full bg-[#e6e0d4] dark:bg-[#222836] overflow-hidden">
+            <div className="w-full h-1.5 rounded-full bg-black/[0.07] dark:bg-white/[0.08] overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-[#d4a64a] to-[#3b9b6d] transition-all duration-300"
+                className="h-full bg-[#007aff] dark:bg-[#0a84ff] transition-all duration-300"
                 style={{
-                  width: `${
-                    sessionTotal > 0
-                      ? Math.min(
-                          100,
-                          Math.round(
-                            (sessionCompleted /
-                              Math.max(sessionTotal, sessionCompleted + activeQueue.length)) *
-                              100
-                          )
-                        )
-                      : 0
-                  }%`,
+                  width: `${(() => {
+                    const done = phase === 'learn' ? learnDone : testDone;
+                    const tot = phase === 'learn' ? learnTotal : testTotal;
+                    return tot > 0 ? Math.min(100, Math.round((done / tot) * 100)) : 0;
+                  })()}%`,
                 }}
               />
             </div>
           </div>
 
-          {/* 3D Flip Card */}
+          {/* 3D Flip Card — Text is FULLY selectable/copyable */}
           <div
-            className={`perspective-1200 select-none ${
+            className={`perspective-1200 ${
               swipeAnim === 'left'
                 ? 'animate-swipe-left'
                 : swipeAnim === 'right'
@@ -937,7 +1181,7 @@ export function StudyTab({
             }`}
             style={{
               transform: dragOffsetX
-                ? `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.025}deg)`
+                ? `translateX(${dragOffsetX}px) rotate(${dragOffsetX * 0.02}deg)`
                 : undefined,
               transition: dragOffsetX ? 'none' : 'transform 0.2s ease',
             }}
@@ -951,13 +1195,17 @@ export function StudyTab({
               if (!touchStartRef.current || !isFlipped) return;
               const dx = e.touches[0].clientX - touchStartRef.current.x;
               const dy = e.touches[0].clientY - touchStartRef.current.y;
-              if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 14) {
-                setDragOffsetX(Math.max(-110, Math.min(110, dx)));
+              if (Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 16) {
+                setDragOffsetX(Math.max(-100, Math.min(100, dx)));
               }
             }}
             onTouchEnd={() => {
               if (isFlipped && Math.abs(dragOffsetX) > 75) {
-                handleRate(dragOffsetX < 0 ? 1 : 3);
+                if (phase === 'learn') {
+                  handleLearnNext(dragOffsetX < 0);
+                } else {
+                  handleRateTest(dragOffsetX < 0 ? 1 : 3);
+                }
               } else {
                 setDragOffsetX(0);
               }
@@ -966,69 +1214,223 @@ export function StudyTab({
           >
             <div
               onClick={() => {
+                // Allow user to select and copy text without accidentally flipping
+                const selection = window.getSelection()?.toString();
+                if (selection && selection.length > 0) return;
                 if (Math.abs(dragOffsetX) < 10) {
-                  setIsFlipped((f) => !f);
+                  flipCard();
                 }
               }}
               className={`grid grid-cols-1 w-full preserve-3d transition-transform duration-500 cursor-pointer ${
                 isFlipped ? 'rotate-y-180' : ''
               }`}
             >
-              {/* FRONT FACE */}
-              <div className="[grid-area:1/1] backface-hidden bat-card min-h-[330px] sm:min-h-[370px] rounded-3xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] p-5 sm:p-7 flex flex-col justify-between">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-[#efeae0] dark:bg-[#222836] text-[#5a5e67] dark:text-[#a8aeb8]">
-                    {currentCard.deck || 'Umumiy'}
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void playCurrentAudio(currentCard);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 ${
-                      isSpeaking
-                        ? 'bg-[#d4a64a] text-[#0f1218] shadow-sm'
-                        : 'bg-[#d4a64a]/14 hover:bg-[#d4a64a]/24 text-[#9c6e1b] dark:text-[#e4bb67]'
-                    }`}
-                  >
-                    <Volume2 className={`w-4 h-4 ${isSpeaking ? 'animate-pulse' : ''}`} />
-                    Eshitish
-                  </button>
-                </div>
-
-                <div className="my-auto text-center py-6">
-                  <div className="font-jp font-black text-5xl sm:text-7xl tracking-tight leading-tight break-words">
-                    {currentCard.kanji}
+              {/* ================= FRONT FACE ================= */}
+              <div className="[grid-area:1/1] backface-hidden mac-card min-h-[340px] sm:min-h-[380px] rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] p-5 sm:p-7 flex flex-col justify-between select-text">
+                {/* Top Card Header */}
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#9898a6]">
+                      {currentCard.deck || 'Umumiy'}
+                    </span>
+                    {phase === 'test' && (
+                      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#007aff]/10 dark:bg-[#0a84ff]/15 text-[#007aff] dark:text-[#409cff]">
+                        {isKanjiWriteMode
+                          ? 'かな + Ma’no → Kanji yozish'
+                          : 'Kanji → かな → Ma’no'}
+                      </span>
+                    )}
                   </div>
-                  {settings.showReading && currentCard.reading && (
-                    <div className="font-jp text-xl sm:text-2xl font-medium text-[#b58428] dark:text-[#e4bb67] mt-4">
-                      {currentCard.reading}
-                    </div>
-                  )}
+
+                  <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {!isKanjiWriteMode && (
+                      <CopyButton text={currentCard.kanji} title="Kanjini nusxalash" />
+                    )}
+                    {isKanjiWriteMode && currentCard.reading && (
+                      <CopyButton text={currentCard.reading} title="Kanani nusxalash" />
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void playCurrentAudio(currentCard);
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all active:scale-95 ${
+                        isSpeaking
+                          ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
+                          : 'bg-[#007aff]/10 dark:bg-[#0a84ff]/14 hover:bg-[#007aff]/18 text-[#007aff] dark:text-[#409cff]'
+                      }`}
+                    >
+                      <Volume2 className={`w-3.5 h-3.5 ${isSpeaking ? 'animate-pulse' : ''}`} />
+                      Eshitish
+                    </button>
+                  </div>
                 </div>
 
-                <div className="text-center text-xs text-[#8b8f98] dark:text-[#6f7684]">
-                  Ma’nosini ko‘rish uchun kartani bosing
+                {/* Front Center Content */}
+                {isKanjiWriteMode ? (
+                  /* DIRECTION 2 FRONT: Kana + Uzbek Meaning -> Write Kanji */
+                  <div
+                    className="my-auto py-4 space-y-4 text-center"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="space-y-1">
+                      {currentCard.reading && (
+                        <div className="font-jp text-2xl sm:text-3xl font-bold text-[#5856d6] dark:text-[#8e8cff]">
+                          {currentCard.reading}
+                        </div>
+                      )}
+                      <div className="text-xl sm:text-2xl font-bold text-[#1d1d1f] dark:text-[#f5f5f7]">
+                        {currentCard.meaning}
+                      </div>
+                    </div>
+
+                    {/* Typing Input + Check */}
+                    <div className="w-full max-w-sm mx-auto space-y-2">
+                      <div className="flex items-stretch gap-2 w-full">
+                        <input
+                          type="text"
+                          value={typedKanji}
+                          onChange={(e) => setTypedKanji(e.target.value)}
+                          placeholder="Kanjini yozing..."
+                          className="min-w-0 flex-1 w-full px-3 py-2.5 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.1] dark:border-white/[0.12] font-jp text-base sm:text-lg font-bold text-center focus:outline-none focus:ring-2 focus:ring-[#007aff]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleCheckWrittenKanji}
+                          className="px-3.5 sm:px-4 py-2.5 rounded-xl bg-[#007aff] hover:bg-[#006be0] dark:bg-[#0a84ff] text-white text-xs font-semibold shrink-0"
+                        >
+                          Tekshirish
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setShowSketchPad((s) => !s)}
+                        className="text-xs font-semibold text-[#007aff] dark:text-[#409cff] hover:underline inline-flex items-center gap-1"
+                      >
+                        <PenTool className="w-3.5 h-3.5" />
+                        {showSketchPad
+                          ? 'Chizish taxtasini yopish'
+                          : 'Qo‘lda yozib mashq qilish (ekran)'}
+                      </button>
+                    </div>
+
+                    {showSketchPad && (
+                      <div className="max-w-sm mx-auto">
+                        <KanjiSketchPad
+                          onSnapshotChange={setSketchSnapshot}
+                          resetTrigger={currentCard.id}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  /* DIRECTION 1 & LEARN FRONT: Kanji -> Kana -> Meaning */
+                  <div className="my-auto text-center py-6 space-y-3">
+                    <div className="font-jp font-black text-5xl sm:text-7xl tracking-tight leading-tight break-words">
+                      {currentCard.kanji}
+                    </div>
+
+                    {(settings.showReading || peekKana) && currentCard.reading && (
+                      <div className="font-jp text-xl sm:text-2xl font-semibold text-[#5856d6] dark:text-[#8e8cff]">
+                        {currentCard.reading}
+                      </div>
+                    )}
+
+                    {/* Step 1 reveal button in Kanji -> Kana -> Meaning Test mode */}
+                    {phase === 'test' && !settings.showReading && !peekKana && currentCard.reading && (
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPeekKana(true);
+                            if (settings.autoPlay) void playCurrentAudio(currentCard);
+                          }}
+                          className="px-3 py-1 rounded-full text-xs font-semibold bg-[#5e5ce6]/12 text-[#5856d6] dark:text-[#8e8cff] hover:bg-[#5e5ce6]/20 transition-colors"
+                        >
+                          1. かな o‘qilishini ko‘rish
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="text-center text-xs text-[#8e8e93]">
+                  {isKanjiWriteMode
+                    ? 'Yozib bo‘lgach «Tekshirish» yoki «Javobni ko‘rish» ni bosing'
+                    : 'Javob va tabiiy gapni ko‘rish uchun kartani bosing'}
                 </div>
               </div>
 
-              {/* BACK FACE */}
-              <div className="[grid-area:1/1] backface-hidden rotate-y-180 bat-card min-h-[330px] sm:min-h-[370px] rounded-3xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#d4a64a]/40 dark:border-[#d4a64a]/30 p-5 sm:p-6 flex flex-col">
-                <div className="flex items-start justify-between gap-2 pb-3 border-b border-[#e2dccf] dark:border-[#222836]">
-                  <div>
-                    <div className="flex items-baseline gap-2.5 flex-wrap">
+              {/* ================= BACK FACE ================= */}
+              <div className="[grid-area:1/1] backface-hidden rotate-y-180 mac-card min-h-[340px] sm:min-h-[380px] rounded-2xl bg-white dark:bg-[#181b22] border border-[#007aff]/35 dark:border-[#0a84ff]/35 p-5 sm:p-6 flex flex-col select-text">
+                {/* Written Answer Verification Banner (for Direction 2) */}
+                {isKanjiWriteMode && (writeChecked || sketchSnapshot) && (
+                  <div
+                    className={`mb-3 p-3 rounded-xl border flex items-center justify-between gap-3 ${
+                      writeChecked === 'exact'
+                        ? 'bg-[#30d158]/12 border-[#30d158]/30 text-[#248a3d] dark:text-[#30d158]'
+                        : writeChecked === 'wrong'
+                        ? 'bg-[#ff453a]/10 border-[#ff453a]/25 text-[#d70015] dark:text-[#ff6961]'
+                        : 'bg-[#f2f2f7] dark:bg-[#12141a] border-black/[0.07] dark:border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold space-y-0.5">
+                      {writeChecked === 'exact' && (
+                        <div className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-4 h-4" />
+                          To‘g‘ri yozdingiz! ({typedKanji})
+                        </div>
+                      )}
+                      {writeChecked === 'wrong' && (
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <XCircle className="w-4 h-4 shrink-0" />
+                          <span>
+                            Siz yozdingiz: <strong className="font-jp">{typedKanji}</strong> •
+                            To‘g‘risi: <strong className="font-jp">{currentCard.kanji}</strong>
+                          </span>
+                        </div>
+                      )}
+                      {!writeChecked && sketchSnapshot && (
+                        <span>Qo‘lda yozganingizni yuqoridagi kanji bilan solishtiring</span>
+                      )}
+                    </div>
+
+                    {sketchSnapshot && (
+                      <img
+                        src={sketchSnapshot}
+                        alt="Chizilgan kanji"
+                        className="h-12 w-14 object-contain rounded-lg bg-white dark:bg-[#181b22] border border-black/10 dark:border-white/15 shrink-0"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {/* Back Top Word + Reading + Meaning + Copy/Speak */}
+                <div className="flex items-start justify-between gap-2 pb-3.5 border-b border-black/[0.07] dark:border-white/[0.08]">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-jp font-black text-2xl sm:text-3xl">
                         {currentCard.kanji}
                       </span>
                       {currentCard.reading && (
-                        <span className="font-jp text-base sm:text-lg font-semibold text-[#b58428] dark:text-[#e4bb67]">
+                        <span className="font-jp text-base sm:text-lg font-semibold text-[#5856d6] dark:text-[#8e8cff]">
                           {currentCard.reading}
                         </span>
                       )}
+                      <div onClick={(e) => e.stopPropagation()} className="inline-flex gap-1">
+                        <CopyButton text={currentCard.kanji} title="Kanjini nusxalash" iconOnly />
+                        <CopyButton
+                          text={`${currentCard.kanji}${
+                            currentCard.reading ? ` (${currentCard.reading})` : ''
+                          } — ${currentCard.meaning}`}
+                          label="Nusxa"
+                          title="Karta matnini nusxalash"
+                        />
+                      </div>
                     </div>
-                    <div className="text-lg sm:text-xl font-extrabold text-[#2f855a] dark:text-[#68c798] mt-1">
+                    <div className="text-lg sm:text-xl font-bold text-[#248a3d] dark:text-[#30d158] mt-1">
                       {currentCard.meaning}
                     </div>
                   </div>
@@ -1039,58 +1441,91 @@ export function StudyTab({
                       e.stopPropagation();
                       void playCurrentAudio(currentCard);
                     }}
-                    className="shrink-0 w-10 h-10 rounded-xl bg-[#d4a64a]/15 hover:bg-[#d4a64a]/25 text-[#9c6e1b] dark:text-[#e4bb67] flex items-center justify-center active:scale-95"
+                    className={`shrink-0 w-10 h-10 rounded-xl flex items-center justify-center active:scale-95 transition-colors ${
+                      isSpeaking
+                        ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
+                        : 'bg-[#007aff]/12 dark:bg-[#0a84ff]/16 text-[#007aff] dark:text-[#409cff]'
+                    }`}
                     aria-label="Talaffuzni eshitish"
                   >
                     <Volume2 className={`w-5 h-5 ${isSpeaking ? 'animate-pulse' : ''}`} />
                   </button>
                 </div>
 
+                {/* Back Body Details */}
                 <div className="space-y-3 pt-3.5 text-sm flex-1">
                   {currentCard.mnemonic && (
-                    <div className="p-3.5 rounded-2xl bg-[#d4a64a]/10 border border-[#d4a64a]/25">
-                      <div className="text-xs font-bold text-[#9c6e1b] dark:text-[#e4bb67] mb-1">
-                        🧠 Kanji hikoyasi (Mnemonika)
+                    <div className="p-3.5 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.05] dark:border-white/[0.07]">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-xs font-semibold text-[#007aff] dark:text-[#409cff]">
+                          Kanji hikoyasi (Mnemonika)
+                        </span>
+                        <CopyButton text={currentCard.mnemonic} iconOnly />
                       </div>
-                      <p className="leading-relaxed text-[#2d3139] dark:text-[#dedcd5]">
+                      <p className="leading-relaxed text-[#1d1d1f] dark:text-[#e5e5ea]">
                         {currentCard.mnemonic}
                       </p>
                     </div>
                   )}
 
                   {currentCard.note && (
-                    <div className="p-3.5 rounded-2xl bg-[#5a6ad4]/10 border border-[#5a6ad4]/25">
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#4250a8] dark:text-[#98a4f2] mb-1">
+                    <div className="p-3.5 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.05] dark:border-white/[0.07]">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-[#5856d6] dark:text-[#8e8cff] mb-1">
                         <Lightbulb className="w-3.5 h-3.5" />
                         Farqi / Izoh
                       </div>
-                      <p className="leading-relaxed text-[#2d3139] dark:text-[#dedcd5]">
+                      <p className="leading-relaxed text-[#1d1d1f] dark:text-[#e5e5ea]">
                         {currentCard.note}
                       </p>
                     </div>
                   )}
 
-                  {currentCard.compounds.length > 0 && (
-                    <div>
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-[#6c707a] dark:text-[#8f96a4] mb-1.5">
-                        <Link2 className="w-3.5 h-3.5" />
-                        Qo‘shma so‘zlar (Jukugo) — bosib eshiting
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {currentCard.compounds.map((comp, idx) => (
-                          <span
-                            key={idx}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              const jpPart = comp.split('(')[0].trim();
-                              if (jpPart) void onSpeak(jpPart);
-                            }}
-                            className="font-jp px-2.5 py-1 rounded-xl text-xs font-medium bg-[#efeae0] dark:bg-[#222836] border border-[#e0d9cb] dark:border-[#2e3545] hover:border-[#d4a64a]/60 transition-colors"
-                          >
-                            {comp}
-                          </span>
-                        ))}
-                      </div>
+                  {/* Natural Example Sentence (Replaces Jukugo!) */}
+                  {currentExamples.length > 0 && (
+                    <div className="space-y-2">
+                      {currentExamples.map((ex, idx) => (
+                        <div
+                          key={idx}
+                          onClick={(e) => e.stopPropagation()}
+                          className="p-3.5 rounded-xl bg-[#007aff]/[0.06] dark:bg-[#0a84ff]/[0.08] border border-[#007aff]/18 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 text-xs font-semibold text-[#007aff] dark:text-[#409cff]">
+                              <MessageSquareText className="w-3.5 h-3.5" />
+                              Tabiiy gap (Misol)
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <CopyButton
+                                text={`${ex.ja}\n${ex.reading}\n${ex.uz}`}
+                                title="Gapni nusxalash"
+                                iconOnly
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void onSpeak(ex.ja)}
+                                className="w-7 h-7 rounded-lg bg-white/80 dark:bg-white/[0.08] text-[#007aff] dark:text-[#409cff] flex items-center justify-center hover:scale-105 transition-transform"
+                                title="Gapni eshitish"
+                              >
+                                <Volume2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <p className="font-jp font-semibold text-base leading-relaxed">
+                            {highlightWordInSentence(ex.ja, currentCard.kanji)}
+                          </p>
+                          {ex.reading && (
+                            <p className="font-jp text-xs text-[#6e6e73] dark:text-[#9898a6] leading-relaxed">
+                              {ex.reading}
+                            </p>
+                          )}
+                          {ex.uz && (
+                            <p className="text-xs sm:text-sm font-medium text-[#248a3d] dark:text-[#30d158] pt-0.5">
+                              {ex.uz}
+                            </p>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1098,41 +1533,85 @@ export function StudyTab({
             </div>
           </div>
 
+          {/* ================= BOTTOM CONTROLS ================= */}
           {!isFlipped ? (
             <button
-              onClick={() => setIsFlipped(true)}
-              className="w-full py-4 rounded-2xl bg-[#d4a64a] hover:bg-[#c5963a] text-[#0f1218] font-extrabold text-base shadow-md active:scale-[0.98] transition-all"
+              type="button"
+              onClick={() => (isKanjiWriteMode ? handleCheckWrittenKanji() : flipCard(true))}
+              className="w-full py-3.5 rounded-xl bg-[#007aff] hover:bg-[#006be0] dark:bg-[#0a84ff] text-white font-semibold text-sm sm:text-base shadow-sm active:scale-[0.99] transition-all"
             >
-              Javobni ko‘rish
+              {isKanjiWriteMode ? 'Tekshirish va Javobni ko‘rish' : 'Javobni ko‘rish'}
             </button>
+          ) : phase === 'learn' ? (
+            /* LEARN CONTROLS: No confusing 4 SM-2 buttons, no <1m trap! */
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={handleLearnPrev}
+                disabled={learnHistory.length === 0}
+                className="py-3 px-3 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.1] disabled:opacity-40 font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Oldingi
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleLearnNext(true)}
+                className="py-3 px-3 rounded-xl bg-[#ff9f0a]/12 hover:bg-[#ff9f0a]/20 border border-[#ff9f0a]/30 text-[#b25000] dark:text-[#ffb340] font-semibold text-xs sm:text-sm"
+              >
+                Keyinroq (Oxiriga)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleLearnNext(false)}
+                className="py-3 px-3 rounded-xl bg-[#248a3d] hover:bg-[#1e7432] dark:bg-[#30d158] dark:text-[#0c0e13] text-white font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-sm"
+              >
+                <Check className="w-4 h-4" />
+                O‘rgandim
+              </button>
+            </div>
           ) : (
+            /* TEST CONTROLS: Long-Term Memory SM-2 (never traps inside 4 words!) */
             <div className="grid grid-cols-4 gap-2">
-              {sm2Previews.map(({ rating, label, keyHint, colorClass, preview }) => (
-                <button
-                  key={rating}
-                  onClick={() => handleRate(rating)}
-                  className={`flex flex-col items-center justify-center py-3 px-1.5 rounded-2xl border font-semibold transition-all active:scale-95 ${colorClass}`}
-                >
-                  <span className="text-[11px] opacity-80 mb-0.5">{preview.label}</span>
-                  <span className="text-sm font-bold leading-tight">{label}</span>
-                  <span className="hidden sm:inline text-[10px] opacity-60 mt-0.5">
-                    [{keyHint}]
-                  </span>
-                </button>
-              ))}
+              {sm2Previews.map(({ rating, label, keyHint, colorClass, preview }) => {
+                const isSuggested =
+                  (writeChecked === 'wrong' && rating === 1) ||
+                  (writeChecked === 'exact' && rating === 3);
+
+                return (
+                  <button
+                    key={rating}
+                    type="button"
+                    onClick={() => handleRateTest(rating)}
+                    className={`flex flex-col items-center justify-center py-2.5 px-1.5 rounded-xl border font-semibold transition-all active:scale-95 ${colorClass} ${
+                      isSuggested ? 'ring-2 ring-current ring-offset-1 dark:ring-offset-[#0c0e13]' : ''
+                    }`}
+                  >
+                    <span className="tabular-nums text-[10px] opacity-80 mb-0.5">
+                      {rating === 1 ? 'Ertaga / oxiri' : preview.label}
+                    </span>
+                    <span className="text-xs sm:text-sm font-bold leading-tight">{label}</span>
+                    <span className="hidden sm:inline text-[10px] opacity-55 mt-0.5">
+                      [{keyHint}]
+                    </span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
       ) : (
-        /* Session Complete View */
-        <div className="bat-card relative overflow-hidden animate-pop-in rounded-3xl bg-[#faf8f3] dark:bg-[#171b24] border border-[#e2dccf] dark:border-[#262c3a] p-7 sm:p-10 text-center">
+        /* ================= SESSION COMPLETE VIEW ================= */
+        <div className="mac-card relative overflow-hidden animate-pop-in rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] p-7 sm:p-10 text-center">
           {showConfetti && (
-            <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-around overflow-hidden h-44">
-              {['🦇', '✨', '⚡', '🍵', '⭐', '🌙', '🛡️'].map((emoji, i) => (
+            <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-around overflow-hidden h-40">
+              {['✨', '🌙', '⚔️', '⭐', '✓'].map((emoji, i) => (
                 <span
                   key={i}
-                  style={{ animationDelay: `${i * 0.1}s` }}
-                  className="animate-confetti text-2xl"
+                  style={{ animationDelay: `${i * 0.12}s` }}
+                  className="animate-confetti text-2xl opacity-80"
                 >
                   {emoji}
                 </span>
@@ -1140,31 +1619,78 @@ export function StudyTab({
             </div>
           )}
 
-          <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-[#3b9b6d]/15 text-[#2f855a] dark:text-[#68c798] flex items-center justify-center">
-            <CheckCircle2 className="w-9 h-9" />
+          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-[#30d158]/15 text-[#248a3d] dark:text-[#30d158] flex items-center justify-center">
+            <CheckCircle2 className="w-8 h-8" />
           </div>
 
-          <h3 className="text-xl sm:text-2xl font-extrabold mb-2">
-            Bo‘lim mashqi tugadi! 🦇
+          <h3 className="text-xl sm:text-2xl font-bold mb-1.5">
+            {phase === 'learn' ? 'O‘rganish bosqichi tugadi!' : 'Test bosqichi yakunlandi!'}
           </h3>
-          <p className="text-sm text-[#5a5e67] dark:text-[#9ca3af] max-w-md mx-auto mb-6">
-            {settings.humorEnabled
-              ? getSessionCompleteQuip()
-              : 'Hozircha bu bo‘limdagi navbatdagi kartalarni takrorlab bo‘ldingiz.'}
+
+          <p className="text-sm text-[#6e6e73] dark:text-[#9898a6] max-w-md mx-auto mb-5">
+            {phase === 'learn'
+              ? `${learnDone} ta so‘z ko‘rib chiqildi. Endi ularni ikki tomonlama test orqali mustahkamlashingiz mumkin.`
+              : settings.humorEnabled
+              ? getSessionCompleteMessage()
+              : `${testTotal} ta testdan ${Math.max(0, testTotal - missedItems.length)} tasi muvaffaqiyatli yechildi.`}
           </p>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-            <button
-              onClick={() => startDeckSession(activeDeckSession, true)}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-2xl bg-[#d4a64a] hover:bg-[#c5963a] text-[#0f1218] font-extrabold text-sm shadow-md active:scale-95 transition-all"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Barcha so‘zlarni hozir erkin mashq qilish
-            </button>
+          {phase === 'test' && testTotal > 0 && (
+            <div className="inline-flex items-center gap-4 px-4 py-2 rounded-xl bg-[#f2f2f7] dark:bg-[#12141a] border border-black/[0.06] dark:border-white/[0.08] text-xs font-semibold mb-6 tabular-nums">
+              <span className="text-[#248a3d] dark:text-[#30d158]">
+                To‘g‘ri: {Math.max(0, testDone - missedItems.length)}
+              </span>
+              <span className="text-[#d70015] dark:text-[#ff6961]">
+                Xato: {missedItems.length}
+              </span>
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 flex-wrap">
+            {phase === 'learn' ? (
+              <button
+                type="button"
+                onClick={() => switchPhaseInsideSession('test')}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#007aff] hover:bg-[#006be0] dark:bg-[#0a84ff] text-white font-semibold text-sm shadow-sm"
+              >
+                <GraduationCap className="w-4 h-4" />
+                Endi Test qilish (2 tomonlama)
+              </button>
+            ) : (
+              <>
+                {missedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTestQueue(missedItems);
+                      setTestTotal(missedItems.length);
+                      setTestDone(0);
+                      setMissedItems([]);
+                      setShowConfetti(false);
+                      resetCardInteraction();
+                    }}
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#ff453a] hover:bg-[#e03228] text-white font-semibold text-sm shadow-sm"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    Xato qilingan {missedItems.length} tasini qayta test qilish
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => buildTestQueue(activeDecks, testDirection, true, sessionLimit)}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#007aff] hover:bg-[#006be0] dark:bg-[#0a84ff] text-white font-semibold text-sm shadow-sm"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Barchasini qayta test qilish
+                </button>
+              </>
+            )}
 
             <button
-              onClick={() => setActiveDeckSession(null)}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3.5 rounded-2xl bg-[#efeae0] dark:bg-[#222836] font-semibold text-sm active:scale-95 transition-all"
+              type="button"
+              onClick={() => setActiveDecks(null)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-black/[0.06] dark:bg-white/[0.08] font-semibold text-sm"
             >
               ← Bo‘limlarga qaytish
             </button>

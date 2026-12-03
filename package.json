@@ -1,8 +1,8 @@
 {
-  "name": "batkanji",
-  "version": "1.0.0",
+  "name": "night-knight",
+  "version": "2.0.0",
   "type": "module",
-  "description": "BATKANJI — O‘zbek tilida yapon tili lug‘ati, mini hikoyalar, Kanji mnemonikasi va Gemini AI bilan SM-2 ilovasi",
+  "description": "Night Knight — O‘zbek tilida yapon tili lug‘ati, 2 tomonlama test, Kanji mnemonikasi va uzoq muddatli SM-2 akademiyasi",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

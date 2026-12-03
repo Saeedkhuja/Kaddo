@@ -1,5 +1,6 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { Card, UserSettings } from '../types';
+import { encodeExamplesToStorage, getCardExamples, normalizeCard } from './storage';
 
 const SUPABASE_CONFIG_KEY = 'yapon_anki_supabase_override';
 
@@ -136,6 +137,8 @@ interface DbSettingsRow {
 }
 
 function toDbCard(card: Card, userId: string): DbCardRow {
+  const examples = getCardExamples(card);
+  const serializedExamples = encodeExamplesToStorage(examples);
   return {
     id: card.id,
     user_id: userId,
@@ -144,7 +147,7 @@ function toDbCard(card: Card, userId: string): DbCardRow {
     meaning: card.meaning,
     mnemonic: card.mnemonic,
     note: card.note,
-    compounds: card.compounds,
+    compounds: serializedExamples.length > 0 ? serializedExamples : card.compounds || [],
     deck: card.deck || 'Umumiy',
     status: card.status,
     interval: card.interval,
@@ -159,7 +162,7 @@ function toDbCard(card: Card, userId: string): DbCardRow {
 }
 
 function fromDbCard(row: DbCardRow): Card {
-  return {
+  return normalizeCard({
     id: row.id,
     kanji: row.kanji,
     reading: row.reading || '',
@@ -177,7 +180,7 @@ function fromDbCard(row: DbCardRow): Card {
     lastReviewed: row.last_reviewed || null,
     createdAt: row.created_at || new Date().toISOString(),
     updatedAt: row.updated_at || new Date().toISOString(),
-  };
+  });
 }
 
 export async function fetchCloudCards(user: User): Promise<Card[]> {
@@ -234,14 +237,14 @@ export async function fetchCloudSettings(user: User): Promise<Partial<UserSettin
   const row = data as DbSettingsRow;
   return {
     geminiApiKey: row.gemini_api_key || '',
-    geminiModel: (row.gemini_model as UserSettings['geminiModel']) || 'gemini-2.5-flash',
+    geminiModel: (row.gemini_model as UserSettings['geminiModel']) || 'gemini-3.8-flash',
     ttsMode: (row.tts_mode as UserSettings['ttsMode']) || 'auto',
     ttsVoice: (row.tts_voice as UserSettings['ttsVoice']) || 'Charon',
     ttsDeviceVoice: row.tts_device_voice || '',
     autoPlay: Boolean(row.auto_play),
     showReading: row.show_reading !== false,
     theme: row.theme === 'light' ? 'light' : 'dark',
-    humorEnabled: row.humor_enabled !== false,
+    humorEnabled: Boolean(row.humor_enabled),
     streakCount: Number(row.streak_count) || 0,
     lastStudyDate: row.last_study_date || '',
     dailyReviews: Number(row.daily_reviews) || 0,

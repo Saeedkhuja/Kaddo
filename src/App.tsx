@@ -7,7 +7,7 @@ import { Header } from './components/Header';
 import { SettingsModal } from './components/SettingsModal';
 import { StudyTab } from './components/StudyTab';
 import { ToastContainer } from './components/ToastContainer';
-import { applySm2Review, isCardDue } from './lib/sm2';
+import { applySm2Review, isCardDue, markCardLearned } from './lib/sm2';
 import {
   createUuid,
   getTodayDateString,
@@ -15,6 +15,7 @@ import {
   loadCardsSync,
   loadSettingsSync,
   mergeCards,
+  normalizeCard,
   normalizeGeminiModel,
   requestPersistentStorage,
   saveCardsLocal,
@@ -63,7 +64,7 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Apply warm eye-friendly Dark / Light theme to <html>
+  // Apply Night Knight Dark / Clean Light theme to <html>
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -73,11 +74,11 @@ export function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', settings.theme === 'dark' ? '#0f1218' : '#f3efe6');
+      metaTheme.setAttribute('content', settings.theme === 'dark' ? '#0c0e13' : '#f2f2f7');
     }
   }, [settings.theme]);
 
-  // Surface any OAuth redirect errors cleanly
+  // Surface OAuth redirect errors cleanly
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -268,6 +269,23 @@ export function App() {
     [user, handleCloudSyncError]
   );
 
+  const handleMarkLearned = useCallback(
+    (cardId: string) => {
+      const current = cardsRef.current;
+      let updatedCard: Card | null = null;
+      const nextCards = current.map((c) => {
+        if (c.id !== cardId) return c;
+        const promoted = markCardLearned(c);
+        if (promoted !== c) updatedCard = promoted;
+        return promoted;
+      });
+      if (updatedCard) {
+        commitCards(nextCards, [updatedCard]);
+      }
+    },
+    [commitCards]
+  );
+
   const handleReviewCard = useCallback(
     (cardId: string, rating: ReviewRating) => {
       const current = cardsRef.current;
@@ -294,19 +312,31 @@ export function App() {
   const handleAddCards = useCallback(
     (newCards: Card[]) => {
       if (newCards.length === 0) return;
-      const nextCards = [...newCards, ...cardsRef.current];
-      commitCards(nextCards, newCards);
+      const normalized = newCards.map(normalizeCard);
+      const nextCards = [...normalized, ...cardsRef.current];
+      commitCards(nextCards, normalized);
     },
     [commitCards]
   );
 
   const handleUpdateCard = useCallback(
     (updated: Card) => {
-      const nextCards = cardsRef.current.map((c) => (c.id === updated.id ? updated : c));
-      commitCards(nextCards, [updated]);
+      const norm = normalizeCard(updated);
+      const nextCards = cardsRef.current.map((c) => (c.id === norm.id ? norm : c));
+      commitCards(nextCards, [norm]);
       notify('success', 'Karta yangilandi!');
     },
     [commitCards, notify]
+  );
+
+  const handleBulkUpdateCards = useCallback(
+    (updatedBatch: Card[]) => {
+      if (updatedBatch.length === 0) return;
+      const batchMap = new Map(updatedBatch.map((c) => [c.id, normalizeCard(c)]));
+      const nextCards = cardsRef.current.map((c) => batchMap.get(c.id) || c);
+      commitCards(nextCards, Array.from(batchMap.values()));
+    },
+    [commitCards]
   );
 
   const handleResetCard = useCallback(
@@ -376,12 +406,14 @@ export function App() {
 
   const handleImportCards = useCallback(
     (imported: Card[]) => {
-      const normalized = imported.map((c) => ({
-        ...c,
-        id: c.id || createUuid(),
-        updatedAt: c.updatedAt || new Date().toISOString(),
-        createdAt: c.createdAt || new Date().toISOString(),
-      }));
+      const normalized = imported.map((c) =>
+        normalizeCard({
+          ...c,
+          id: c.id || createUuid(),
+          updatedAt: c.updatedAt || new Date().toISOString(),
+          createdAt: c.createdAt || new Date().toISOString(),
+        })
+      );
       const merged = mergeCards(normalized, cardsRef.current);
       commitCards(merged, normalized);
     },
@@ -442,13 +474,17 @@ export function App() {
   }, [settings.lastStudyDate, settings.dailyReviews]);
 
   return (
-    <div className="min-h-screen flex flex-col pb-24">
+    <div className="min-h-screen flex flex-col pb-28 md:pb-10 nk-ambient">
       <Header
         theme={settings.theme}
         onToggleTheme={() =>
           handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
         }
         onOpenSettings={() => setSettingsOpen(true)}
+        activeTab={activeTab}
+        onChangeTab={setActiveTab}
+        dueCount={dueCount}
+        totalCount={cards.length}
         user={user}
         syncState={syncState}
         syncError={syncError}
@@ -461,20 +497,18 @@ export function App() {
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
-      <main className="flex-1 w-full max-w-3xl mx-auto px-3.5 sm:px-5 pt-4 pb-6">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-3.5 sm:px-6 pt-5 pb-6">
         {activeTab === 'study' && (
           <StudyTab
             cards={cards}
             settings={settings}
             todayReviews={todayReviewsCount}
             onUpdateSettings={handleUpdateSettings}
+            onMarkLearned={handleMarkLearned}
             onReviewCard={handleReviewCard}
-            onAddCard={(card) => handleAddCards([card])}
             onSpeak={handleSpeak}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
-            onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
-            onNotify={notify}
             hasGoogleUser={Boolean(user)}
             onGoogleSignIn={() => void handleGoogleSignIn()}
           />
@@ -483,16 +517,19 @@ export function App() {
         {activeTab === 'dictionary' && (
           <DictionaryTab
             cards={cards}
+            settings={settings}
             onSpeak={handleSpeak}
             onUpdateCard={handleUpdateCard}
+            onBulkUpdateCards={handleBulkUpdateCards}
             onResetCard={handleResetCard}
             onDeleteCard={handleDeleteCard}
             onResetAllProgress={handleResetAllProgress}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
+            onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
+            onNotify={notify}
             hasGoogleUser={Boolean(user)}
             onGoogleSignIn={() => void handleGoogleSignIn()}
-            humorEnabled={settings.humorEnabled}
           />
         )}
 
