@@ -1,11 +1,14 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
 import { Card, UserSettings } from '../types';
 import {
+  DEFAULT_GEMINI_MODEL,
   encodeExamplesToStorage,
   ensureUuid,
   getCardExamples,
   isValidUuid,
   normalizeCard,
+  normalizeGeminiModel,
+  normalizeVoice,
 } from './storage';
 
 const SUPABASE_CONFIG_KEY = 'yapon_anki_supabase_override';
@@ -102,7 +105,7 @@ export async function signOutGoogle(): Promise<void> {
   await client.auth.signOut();
 }
 
-// ---------- Cloud DB Mapping ----------
+// ---------- Cloud DB Mapping (100% compatible with existing supabase/schema.sql) ----------
 
 interface DbCardRow {
   id: string;
@@ -253,10 +256,6 @@ export async function deleteCloudCards(user: User, cardIds: string[]): Promise<v
   }
 }
 
-export async function deleteCloudCard(user: User, cardId: string): Promise<void> {
-  await deleteCloudCards(user, [cardId]);
-}
-
 export async function fetchCloudSettings(user: User): Promise<Partial<UserSettings> | null> {
   const client = getSupabaseClient();
   if (!client) return null;
@@ -273,9 +272,9 @@ export async function fetchCloudSettings(user: User): Promise<Partial<UserSettin
   const row = data as DbSettingsRow;
   return {
     geminiApiKey: row.gemini_api_key || '',
-    geminiModel: (row.gemini_model as UserSettings['geminiModel']) || 'gemini-3.8-flash',
+    geminiModel: normalizeGeminiModel(row.gemini_model || DEFAULT_GEMINI_MODEL),
     ttsMode: (row.tts_mode as UserSettings['ttsMode']) || 'auto',
-    ttsVoice: (row.tts_voice as UserSettings['ttsVoice']) || 'Charon',
+    ttsVoice: normalizeVoice(row.tts_voice),
     ttsDeviceVoice: row.tts_device_voice || '',
     autoPlay: Boolean(row.auto_play),
     showReading: row.show_reading !== false,
@@ -295,7 +294,7 @@ export async function upsertCloudSettings(user: User, settings: UserSettings): P
   const row: DbSettingsRow = {
     user_id: user.id,
     gemini_api_key: settings.geminiApiKey,
-    gemini_model: settings.geminiModel,
+    gemini_model: normalizeGeminiModel(settings.geminiModel),
     tts_mode: settings.ttsMode,
     tts_voice: settings.ttsVoice,
     tts_device_voice: settings.ttsDeviceVoice,

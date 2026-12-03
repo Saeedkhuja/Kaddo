@@ -32,6 +32,7 @@ interface DictionaryTabProps {
   onDeleteCard: (cardId: string) => void;
   onDeleteCards?: (cardIds: string[]) => void;
   onResetAllProgress: () => void;
+  onQuickAddPack: (cards: Card[], title: string) => void;
   onGoAdd: () => void;
   onOpenSettings: () => void;
   onModelResolved: (model: string) => void;
@@ -59,6 +60,7 @@ export function DictionaryTab({
   onDeleteCard,
   onDeleteCards,
   onResetAllProgress,
+  onQuickAddPack,
   onGoAdd,
   onOpenSettings,
   onModelResolved,
@@ -77,7 +79,6 @@ export function DictionaryTab({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
-  // Batch AI Audit & Natural Sentence Upgrade state
   const [isAuditing, setIsAuditing] = useState(false);
   const [auditProgress, setAuditProgress] = useState({ done: 0, total: 0 });
   const auditAbortRef = useRef<AbortController | null>(null);
@@ -170,6 +171,7 @@ export function DictionaryTab({
       <EmptyState
         onGoAdd={onGoAdd}
         onOpenSettings={onOpenSettings}
+        onQuickAddPack={onQuickAddPack}
         hasGoogleUser={hasGoogleUser}
         onGoogleSignIn={onGoogleSignIn}
         humorEnabled={settings.humorEnabled}
@@ -181,12 +183,12 @@ export function DictionaryTab({
     <div className="space-y-4 animate-pop-in">
       {/* Search Box */}
       <div className="relative">
-        <Search className="w-4 h-4 text-[#8e8e93] absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <Search className="w-4 h-4 text-[#5E675D] dark:text-[#95A399] absolute left-3.5 top-1/2 -translate-y-1/2" />
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Kanji, kana, ma’nosi yoki gap bo‘yicha qidirish..."
-          className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.1] text-sm focus:outline-none focus:ring-2 focus:ring-[#007aff]"
+          className="w-full pl-10 pr-4 py-2.5 rounded-2xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/[0.09] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
         />
       </div>
 
@@ -200,8 +202,8 @@ export function DictionaryTab({
               onClick={() => setStatusFilter(tab.id)}
               className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
                 statusFilter === tab.id
-                  ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
-                  : 'bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] text-[#6e6e73] dark:text-[#9898a6]'
+                  ? 'bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311]'
+                  : 'bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] text-[#5E675D] dark:text-[#95A399]'
               }`}
             >
               {tab.label}
@@ -213,7 +215,7 @@ export function DictionaryTab({
           <select
             value={effectiveDeckFilter}
             onChange={(e) => setDeckFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
+            className="px-3 py-1.5 rounded-xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
           >
             {decks.map((d) => (
               <option key={d} value={d}>
@@ -225,24 +227,22 @@ export function DictionaryTab({
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as SortBy)}
-            className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
+            className="px-3 py-1.5 rounded-xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/[0.09] text-xs font-semibold focus:outline-none"
           >
             <option value="newest">Saralash: Eng yangi</option>
             <option value="due">Saralash: Navbatdagilar</option>
             <option value="kanji">Saralash: Alifbo</option>
           </select>
 
-          {/* AI Audit / Fix Existing Cards Action */}
           <div className="flex items-center gap-1.5 ml-auto flex-wrap">
             {cardsWithoutNaturalExamples.length > 0 && !isAuditing && (
               <button
                 type="button"
                 onClick={() => void handleRunAudit(true)}
-                className="px-3 py-1.5 rounded-xl bg-[#5e5ce6]/14 hover:bg-[#5e5ce6]/22 text-[#5856d6] dark:text-[#8e8cff] text-xs font-semibold inline-flex items-center gap-1.5"
-                title="Eski kartalardagi xato tarjima/o‘qilishlarni tuzatish va tabiiy gap qo‘shish"
+                className="px-3 py-1.5 rounded-xl bg-[#C87A2B]/14 hover:bg-[#C87A2B]/22 text-[#925413] dark:text-[#E0A458] text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                Tabiiy gapga o‘tkazish ({cardsWithoutNaturalExamples.length})
+                Tabiiy gap qo‘shish ({cardsWithoutNaturalExamples.length})
               </button>
             )}
 
@@ -250,10 +250,9 @@ export function DictionaryTab({
               <button
                 type="button"
                 onClick={() => void handleRunAudit(false)}
-                className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#181b22] border border-black/[0.08] dark:border-white/[0.09] hover:border-[#007aff]/40 text-xs font-semibold inline-flex items-center gap-1.5"
-                title="Ko‘rinib turgan kartalarning o‘qilishi va tarjimasini AI orqali qayta tekshirish"
+                className="px-3 py-1.5 rounded-xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/[0.09] hover:border-[#2F6F4E]/45 text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                <Sparkles className="w-3.5 h-3.5 text-[#007aff] dark:text-[#409cff]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-[#52B788]" />
                 AI Tekshiruv
               </button>
             )}
@@ -271,8 +270,8 @@ export function DictionaryTab({
                 }}
                 className={`px-3 py-1.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors ${
                   isSelecting
-                    ? 'bg-[#007aff]/12 border-[#007aff]/40 text-[#007aff] dark:text-[#409cff]'
-                    : 'bg-white dark:bg-[#181b22] border-black/[0.08] dark:border-white/[0.09] hover:border-[#007aff]/40'
+                    ? 'bg-[#2F6F4E]/14 border-[#2F6F4E]/40 text-[#2F6F4E] dark:text-[#52B788]'
+                    : 'bg-[#FFFDF9] dark:bg-[#161D1A] border-black/[0.08] dark:border-white/[0.09] hover:border-[#2F6F4E]/40'
                 }`}
               >
                 <CheckSquare className="w-3.5 h-3.5" />
@@ -283,7 +282,7 @@ export function DictionaryTab({
             <button
               type="button"
               onClick={() => setConfirmResetAll(true)}
-              className="px-3 py-1.5 rounded-xl bg-[#ff453a]/12 hover:bg-[#ff453a]/20 text-[#d70015] dark:text-[#ff453a] text-xs font-semibold whitespace-nowrap"
+              className="px-3 py-1.5 rounded-xl bg-[#c93b32]/12 hover:bg-[#c93b32]/20 text-[#a1261e] dark:text-[#ff7a70] text-xs font-semibold whitespace-nowrap"
             >
               Nollash
             </button>
@@ -293,7 +292,7 @@ export function DictionaryTab({
 
       {/* Multi-select Bulk Delete Bar */}
       {isSelecting && (
-        <div className="p-3 rounded-xl bg-white dark:bg-[#181b22] border border-[#007aff]/30 flex flex-wrap items-center justify-between gap-2 shadow-sm animate-pop-in">
+        <div className="p-3 rounded-2xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-[#2F6F4E]/35 flex flex-wrap items-center justify-between gap-2 shadow-sm animate-pop-in">
           <div className="flex items-center gap-2 text-xs">
             <button
               type="button"
@@ -307,14 +306,15 @@ export function DictionaryTab({
                   setSelectedIds(new Set(visibleIds));
                 }
               }}
-              className="px-2.5 py-1 rounded-lg bg-[#f2f2f7] dark:bg-white/[0.07] font-semibold hover:bg-black/[0.06] dark:hover:bg-white/[0.12]"
+              className="px-2.5 py-1 rounded-lg bg-[#EDE9DF] dark:bg-white/[0.08] font-semibold"
             >
               {filteredCards.length > 0 && filteredCards.every((c) => selectedIds.has(c.id))
                 ? 'Tanlovni tozalash'
                 : `Barchasini tanlash (${filteredCards.length})`}
             </button>
-            <span className="font-semibold text-[#6e6e73] dark:text-[#9898a6] tabular-nums">
-              Tanlandi: <strong className="text-[#1d1d1f] dark:text-white">{selectedIds.size}</strong>
+            <span className="font-semibold text-[#5E675D] dark:text-[#95A399] tabular-nums">
+              Tanlandi:{' '}
+              <strong className="text-[#1E241E] dark:text-white">{selectedIds.size}</strong>
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -322,7 +322,7 @@ export function DictionaryTab({
               type="button"
               disabled={selectedIds.size === 0}
               onClick={() => setConfirmBulkDelete(true)}
-              className="px-3 py-1.5 rounded-lg bg-[#ff3b30] hover:bg-[#e03228] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-xl bg-[#c93b32] hover:bg-[#b23028] disabled:opacity-40 text-white text-xs font-semibold inline-flex items-center gap-1.5"
             >
               <Trash2 className="w-3.5 h-3.5" />
               O‘chirish ({selectedIds.size})
@@ -342,13 +342,13 @@ export function DictionaryTab({
         </div>
       )}
 
-      {/* Audit Progress Banner */}
+      {/* Audit Progress */}
       {isAuditing && (
-        <div className="p-3.5 rounded-xl bg-[#007aff]/10 border border-[#007aff]/25 flex items-center justify-between gap-3">
+        <div className="p-3.5 rounded-2xl bg-[#2F6F4E]/10 dark:bg-[#52B788]/12 border border-[#2F6F4E]/25 flex items-center justify-between gap-3">
           <div className="flex-1 space-y-1.5">
             <div className="flex items-center justify-between text-xs font-semibold">
               <span className="inline-flex items-center gap-1.5">
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#007aff]" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2F6F4E] dark:text-[#52B788]" />
                 AI kartalarni tekshirib yangilamoqda...
               </span>
               <span className="tabular-nums">
@@ -357,7 +357,7 @@ export function DictionaryTab({
             </div>
             <div className="w-full h-1.5 rounded-full bg-black/10 dark:bg-white/10 overflow-hidden">
               <div
-                className="h-full bg-[#007aff] dark:bg-[#0a84ff] transition-all"
+                className="h-full bg-[#2F6F4E] dark:bg-[#52B788] transition-all"
                 style={{
                   width: `${
                     auditProgress.total > 0
@@ -371,7 +371,7 @@ export function DictionaryTab({
           <button
             type="button"
             onClick={() => auditAbortRef.current?.abort()}
-            className="px-3 py-1.5 rounded-lg bg-black/8 dark:bg-white/10 text-xs font-semibold inline-flex items-center gap-1"
+            className="px-3 py-1.5 rounded-xl bg-black/8 dark:bg-white/10 text-xs font-semibold inline-flex items-center gap-1"
           >
             <Square className="w-3 h-3 fill-current" />
             To‘xtatish
@@ -380,36 +380,39 @@ export function DictionaryTab({
       )}
 
       {/* Cards Count */}
-      <div className="text-xs text-[#6e6e73] dark:text-[#9898a6] px-1 tabular-nums">
-        Topildi: <strong>{filteredCards.length}</strong> ta so‘z (barcha so‘zlardan bemalol nusxa olish mumkin)
+      <div className="text-xs text-[#5E675D] dark:text-[#95A399] px-1 tabular-nums">
+        Topildi: <strong>{filteredCards.length}</strong> ta so‘z
       </div>
 
       {filteredCards.length === 0 ? (
-        <div className="mac-card rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] p-8 text-center text-sm text-[#6e6e73] dark:text-[#9898a6]">
+        <div className="zen-card rounded-2xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] p-8 text-center text-sm text-[#5E675D] dark:text-[#95A399]">
           Qidiruv bo‘yicha hech narsa topilmadi
         </div>
       ) : (
-        <div className="mac-card rounded-2xl bg-white dark:bg-[#181b22] border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.07] overflow-hidden">
+        <div className="zen-card rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] divide-y divide-black/[0.06] dark:divide-white/[0.07] overflow-hidden">
           {filteredCards.map((card) => {
             const isExpanded = expandedId === card.id;
             const examples = getCardExamples(card);
 
             const badgeColor =
               card.status === 'mastered'
-                ? 'bg-[#30d158]/14 text-[#248a3d] dark:text-[#30d158]'
+                ? 'bg-[#2F6F4E]/14 dark:bg-[#52B788]/16 text-[#23543A] dark:text-[#52B788]'
                 : card.status === 'learning'
-                ? 'bg-[#ff9f0a]/14 text-[#b25000] dark:text-[#ff9f0a]'
-                : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#9898a6]';
+                  ? 'bg-[#C87A2B]/14 dark:bg-[#E0A458]/16 text-[#925413] dark:text-[#E0A458]'
+                  : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#5E675D] dark:text-[#95A399]';
 
             const statusLabel =
               card.status === 'mastered'
                 ? `Uzoq muddat (${formatIntervalUz(card.interval)})`
                 : card.status === 'learning'
-                ? `O‘rganilmoqda (${formatIntervalUz(card.interval)})`
-                : 'Yangi';
+                  ? `O‘rganilmoqda (${formatIntervalUz(card.interval)})`
+                  : 'Yangi';
 
             return (
-              <div key={card.id} className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+              <div
+                key={card.id}
+                className="transition-colors hover:bg-black/[0.015] dark:hover:bg-white/[0.02]"
+              >
                 <div
                   onClick={() => {
                     if (isSelecting) {
@@ -440,7 +443,7 @@ export function DictionaryTab({
                         });
                       }}
                       onClick={(e) => e.stopPropagation()}
-                      className="w-4 h-4 accent-[#007aff] shrink-0 rounded cursor-pointer"
+                      className="w-4 h-4 accent-[#2F6F4E] dark:accent-[#52B788] shrink-0 rounded cursor-pointer"
                       aria-label={`${card.kanji} tanlash`}
                     />
                   )}
@@ -448,18 +451,18 @@ export function DictionaryTab({
                     <div className="flex items-baseline gap-2 flex-wrap">
                       <span className="font-jp font-bold text-xl">{card.kanji}</span>
                       {card.reading && (
-                        <span className="font-jp text-sm font-medium text-[#5856d6] dark:text-[#8e8cff]">
+                        <span className="font-jp text-sm font-medium text-[#2F6F4E] dark:text-[#52B788]">
                           {card.reading}
                         </span>
                       )}
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${badgeColor}`}>
                         {statusLabel}
                       </span>
-                      <span className="text-[11px] text-[#8e8e93]">• {card.deck}</span>
+                      <span className="text-[11px] text-[#5E675D] dark:text-[#95A399]">
+                        • {card.deck}
+                      </span>
                     </div>
-                    <div className="text-sm font-medium text-[#1d1d1f] dark:text-[#e5e5ea] mt-0.5 truncate">
-                      {card.meaning}
-                    </div>
+                    <div className="text-sm font-medium mt-0.5 truncate">{card.meaning}</div>
                   </div>
 
                   {/* Row Actions */}
@@ -475,7 +478,7 @@ export function DictionaryTab({
                     <button
                       type="button"
                       onClick={() => void onSpeak(card.kanji || card.reading)}
-                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#007aff] dark:hover:text-[#409cff] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#2F6F4E] dark:hover:text-[#52B788] flex items-center justify-center transition-colors"
                       title="Talaffuzni eshitish"
                       aria-label="Talaffuzni eshitish"
                     >
@@ -484,7 +487,7 @@ export function DictionaryTab({
                     <button
                       type="button"
                       onClick={() => setEditingCard(card)}
-                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#007aff] dark:hover:text-[#409cff] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#2F6F4E] dark:hover:text-[#52B788] flex items-center justify-center transition-colors"
                       title="Tahrirlash"
                       aria-label="Tahrirlash"
                     >
@@ -493,7 +496,7 @@ export function DictionaryTab({
                     <button
                       type="button"
                       onClick={() => onResetCard(card.id)}
-                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#ff9f0a] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#C87A2B] flex items-center justify-center transition-colors"
                       title="Yangi holatiga qaytarish"
                       aria-label="Yangi holatiga qaytarish"
                     >
@@ -502,7 +505,7 @@ export function DictionaryTab({
                     <button
                       type="button"
                       onClick={() => onDeleteCard(card.id)}
-                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#ff453a] flex items-center justify-center transition-colors"
+                      className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] hover:text-[#c93b32] flex items-center justify-center transition-colors"
                       title="O‘chirish"
                       aria-label="O‘chirish"
                     >
@@ -511,7 +514,7 @@ export function DictionaryTab({
                     <button
                       type="button"
                       onClick={() => setExpandedId(isExpanded ? null : card.id)}
-                      className="w-6 h-7 flex items-center justify-center text-[#8e8e93]"
+                      className="w-6 h-7 flex items-center justify-center text-[#5E675D] dark:text-[#95A399]"
                       aria-label="Batafsil"
                     >
                       <ChevronDown
@@ -525,13 +528,15 @@ export function DictionaryTab({
                   <div className="px-4 pb-4 pt-2 border-t border-black/[0.05] dark:border-white/[0.05] space-y-2.5 text-xs sm:text-sm select-text animate-pop-in">
                     <div className="flex flex-wrap gap-1.5">
                       <CopyButton text={card.kanji} label={`Kanji: ${card.kanji}`} />
-                      {card.reading && <CopyButton text={card.reading} label={`Kana: ${card.reading}`} />}
+                      {card.reading && (
+                        <CopyButton text={card.reading} label={`Kana: ${card.reading}`} />
+                      )}
                       <CopyButton text={card.meaning} label="Tarjima" />
                     </div>
 
                     {card.mnemonic && (
-                      <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#13161d] border border-black/[0.05] dark:border-white/[0.06]">
-                        <span className="font-semibold text-[#007aff] dark:text-[#409cff]">
+                      <div className="p-3 rounded-xl bg-[#EDE9DF]/70 dark:bg-[#101613] border border-black/[0.05] dark:border-white/[0.06]">
+                        <span className="font-semibold text-[#C87A2B] dark:text-[#E0A458]">
                           Mnemonika:{' '}
                         </span>
                         <span>{card.mnemonic}</span>
@@ -539,8 +544,8 @@ export function DictionaryTab({
                     )}
 
                     {card.note && (
-                      <div className="p-3 rounded-xl bg-[#f2f2f7] dark:bg-[#13161d] border border-black/[0.05] dark:border-white/[0.06]">
-                        <span className="font-semibold text-[#5856d6] dark:text-[#8e8cff]">
+                      <div className="p-3 rounded-xl bg-[#EDE9DF]/70 dark:bg-[#101613] border border-black/[0.05] dark:border-white/[0.06]">
+                        <span className="font-semibold text-[#2F6F4E] dark:text-[#52B788]">
                           Izoh:{' '}
                         </span>
                         <span>{card.note}</span>
@@ -552,21 +557,21 @@ export function DictionaryTab({
                         {examples.map((ex, i) => (
                           <div
                             key={i}
-                            className="p-3 rounded-xl bg-[#007aff]/[0.05] dark:bg-[#0a84ff]/[0.08] border border-[#007aff]/15 flex items-start justify-between gap-2"
+                            className="p-3 rounded-xl bg-[#2F6F4E]/[0.07] dark:bg-[#52B788]/[0.09] border border-[#2F6F4E]/15 flex items-start justify-between gap-2"
                           >
                             <div className="space-y-0.5 flex-1">
-                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#007aff] dark:text-[#409cff]">
+                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2F6F4E] dark:text-[#52B788]">
                                 <MessageSquareText className="w-3.5 h-3.5" />
                                 Tabiiy gap
                               </div>
                               <p className="font-jp font-semibold text-sm">{ex.ja}</p>
                               {ex.reading && (
-                                <p className="font-jp text-xs text-[#6e6e73] dark:text-[#9898a6]">
+                                <p className="font-jp text-xs text-[#5E675D] dark:text-[#95A399]">
                                   {ex.reading}
                                 </p>
                               )}
                               {ex.uz && (
-                                <p className="text-xs text-[#248a3d] dark:text-[#30d158] font-medium pt-0.5">
+                                <p className="text-xs text-[#23543A] dark:text-[#8CD4AE] font-medium pt-0.5">
                                   {ex.uz}
                                 </p>
                               )}
@@ -576,7 +581,7 @@ export function DictionaryTab({
                               <button
                                 type="button"
                                 onClick={() => void onSpeak(ex.ja)}
-                                className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center hover:text-[#007aff]"
+                                className="w-7 h-7 rounded-lg bg-black/[0.04] dark:bg-white/[0.08] flex items-center justify-center hover:text-[#2F6F4E] dark:hover:text-[#52B788]"
                                 title="Gapni eshitish"
                               >
                                 <Volume2 className="w-3.5 h-3.5" />
@@ -589,7 +594,7 @@ export function DictionaryTab({
                       <button
                         type="button"
                         onClick={() => setEditingCard(card)}
-                        className="text-xs font-semibold text-[#007aff] dark:text-[#409cff] hover:underline inline-flex items-center gap-1"
+                        className="text-xs font-semibold text-[#2F6F4E] dark:text-[#52B788] hover:underline inline-flex items-center gap-1"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         Bu karta uchun tabiiy gap va AI tekshiruv qo‘shish
@@ -621,27 +626,25 @@ export function DictionaryTab({
       {/* Confirm Bulk Delete Modal */}
       {confirmBulkDelete && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 mac-glass p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 zen-glass p-4"
           onClick={() => setConfirmBulkDelete(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-pop-in w-full max-w-sm rounded-2xl bg-white dark:bg-[#1c1f27] border border-black/10 dark:border-white/12 p-6 shadow-2xl"
+            className="animate-pop-in w-full max-w-sm rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/10 dark:border-white/12 p-6 shadow-2xl"
           >
-            <div className="w-11 h-11 rounded-xl bg-[#ff453a]/15 text-[#ff3b30] dark:text-[#ff453a] flex items-center justify-center mb-4">
+            <div className="w-11 h-11 rounded-xl bg-[#c93b32]/15 text-[#c93b32] flex items-center justify-center mb-4">
               <Trash2 className="w-5 h-5" />
             </div>
-            <h3 className="font-bold text-lg mb-1.5">
-              {selectedIds.size} ta kartani o‘chirish?
-            </h3>
-            <p className="text-sm text-[#6e6e73] dark:text-[#9898a6] mb-5">
+            <h3 className="font-bold text-lg mb-1.5">{selectedIds.size} ta kartani o‘chirish?</h3>
+            <p className="text-sm text-[#5E675D] dark:text-[#95A399] mb-5">
               Tanlangan kartalar mahalliy xotiradan va bulutdan butunlay o‘chiriladi.
             </p>
             <div className="flex gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmBulkDelete(false)}
-                className="flex-1 py-2.5 rounded-xl bg-black/6 dark:bg-white/10 font-semibold text-sm"
+                className="flex-1 py-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.1] font-semibold text-sm"
               >
                 Bekor qilish
               </button>
@@ -658,7 +661,7 @@ export function DictionaryTab({
                   setIsSelecting(false);
                   setConfirmBulkDelete(false);
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-[#ff3b30] hover:bg-[#e03228] text-white font-semibold text-sm"
+                className="flex-1 py-2.5 rounded-xl bg-[#c93b32] hover:bg-[#b23028] text-white font-semibold text-sm"
               >
                 Ha, o‘chirish
               </button>
@@ -670,25 +673,25 @@ export function DictionaryTab({
       {/* Confirm Reset All Modal */}
       {confirmResetAll && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 mac-glass p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 zen-glass p-4"
           onClick={() => setConfirmResetAll(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="animate-pop-in w-full max-w-sm rounded-2xl bg-white dark:bg-[#1c1f27] border border-black/10 dark:border-white/12 p-6 shadow-2xl"
+            className="animate-pop-in w-full max-w-sm rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/10 dark:border-white/12 p-6 shadow-2xl"
           >
-            <div className="w-11 h-11 rounded-xl bg-[#ff453a]/15 text-[#ff3b30] dark:text-[#ff453a] flex items-center justify-center mb-4">
+            <div className="w-11 h-11 rounded-xl bg-[#c93b32]/15 text-[#c93b32] flex items-center justify-center mb-4">
               <AlertTriangle className="w-6 h-6" />
             </div>
             <h3 className="font-bold text-lg mb-1.5">Barcha natijalarni nollash?</h3>
-            <p className="text-sm text-[#6e6e73] dark:text-[#9898a6] mb-5">
+            <p className="text-sm text-[#5E675D] dark:text-[#95A399] mb-5">
               So‘zlar saqlanib qoladi, lekin barcha intervallar «Yangi» holatiga qaytariladi.
             </p>
             <div className="flex gap-2.5">
               <button
                 type="button"
                 onClick={() => setConfirmResetAll(false)}
-                className="flex-1 py-2.5 rounded-xl bg-black/6 dark:bg-white/10 font-semibold text-sm"
+                className="flex-1 py-2.5 rounded-xl bg-black/[0.06] dark:bg-white/[0.1] font-semibold text-sm"
               >
                 Bekor qilish
               </button>
@@ -698,7 +701,7 @@ export function DictionaryTab({
                   onResetAllProgress();
                   setConfirmResetAll(false);
                 }}
-                className="flex-1 py-2.5 rounded-xl bg-[#ff3b30] hover:bg-[#e03228] text-white font-semibold text-sm"
+                className="flex-1 py-2.5 rounded-xl bg-[#c93b32] hover:bg-[#b23028] text-white font-semibold text-sm"
               >
                 Ha, nollash
               </button>

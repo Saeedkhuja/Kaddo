@@ -1,8 +1,8 @@
 {
-  "name": "night-knight",
-  "version": "2.0.0",
+  "name": "kotozen",
+  "version": "3.0.0",
   "type": "module",
-  "description": "Night Knight — O‘zbek tilida yapon tili lug‘ati, 2 tomonlama test, Kanji mnemonikasi va uzoq muddatli SM-2 akademiyasi",
+  "description": "KotoZen — Sokin Zen Bog‘i uslubida o‘yinlashtirilgan yapon tili va Kanji akademiyasi (Skill Path, SM-2, 2 tomonlama test, Gemini AI va gibrid TTS)",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -12,6 +12,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@google/genai": "^3.7.0",
     "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "^1.86.0",
     "react": "^19.3.1",

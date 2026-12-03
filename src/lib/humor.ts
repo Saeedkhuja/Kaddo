@@ -1,31 +1,35 @@
-const NIGHT_KNIGHT_QUOTES: { quote: string; tag: string }[] = [
+const ZEN_QUOTES: { quote: string; ja: string; tag: string }[] = [
   {
-    quote: 'Kechasi sokinlikda mustahkamlangan xotira tongda aniq natija beradi.',
-    tag: 'Night Knight • Fokus',
+    quote: 'Bambuk ham bir kunda o‘smaydi — har kuni bitta qadam yetarli.',
+    ja: '千里の道も一歩から',
+    tag: 'Zen hikmati',
   },
   {
-    quote: 'Avval ma’no va tabiiy gapda tushuning, so‘ng ikki tomonlama test bilan muhrlang.',
-    tag: 'Uzoq muddatli xotira',
+    quote: 'Shoshilmasdan, sokin diqqat bilan yodlangan kanji xotirada ildiz otadi.',
+    ja: '急がば回れ',
+    tag: 'Sokin bog‘',
   },
   {
-    quote: 'Intizom — har kuni bitta qadam oldinda bo‘lish san’ati.',
-    tag: 'Night Knight',
+    quote: 'Xato qilish — yodlashning tabiiy qismi. Muhimi ertaga yana qaytish.',
+    ja: '七転び八起き',
+    tag: 'Sabr va intizom',
   },
   {
-    quote: 'Yapon tilini kontekst va tabiiy gaplar bilan yodlash xotirani 3 baravar kuchaytiradi.',
+    quote: 'So‘zni tabiiy gap va ovoz bilan eshitsangiz, xotira uch baravar mustahkam bo‘ladi.',
+    ja: '継続は力なり',
     tag: 'Amaliyot',
   },
 ];
 
 const SESSION_COMPLETE_MESSAGES = [
-  'Tanlangan bo‘limdagi barcha mashqlar muvaffaqiyatli yakunlandi.',
-  'Bugungi sessiya tugadi — xotira uzoq muddatli saqlashga o‘tkazildi.',
-  'Ajoyib intizom! Navbatdagi bosqichga o‘tishingiz mumkin.',
+  'Ajoyib sokin diqqat! Ushbu bosqichdagi so‘zlar xotirangizga muhrlandi.',
+  'Bog‘ingizda yana bir nihol ko‘kardi — navbatdagi bosqichga tayyorsiz.',
+  'Sokin qadamlar katta natijaga olib boradi. Davom eting!',
 ];
 
-export function getNightKnightQuote(): { quote: string; tag: string } {
-  const dayIndex = new Date().getDate() % NIGHT_KNIGHT_QUOTES.length;
-  return NIGHT_KNIGHT_QUOTES[dayIndex];
+export function getZenQuote(): { quote: string; ja: string; tag: string } {
+  const dayIndex = new Date().getDate() % ZEN_QUOTES.length;
+  return ZEN_QUOTES[dayIndex];
 }
 
 export function getSessionCompleteMessage(): string {
@@ -38,24 +42,24 @@ export function getTimeGreeting(): { title: string; subtitle: string } {
   const hour = new Date().getHours();
   if (hour >= 0 && hour < 5) {
     return {
-      title: 'Tungi diqqat vaqti',
-      subtitle: 'Sokin tunda yangi kanji va so‘zlarni xotiraga muhrlang.',
+      title: 'Tungi sokin bog‘',
+      subtitle: 'Sokin tunda bir necha daqiqa diqqat jamlab, yangi kanjilarni o‘rganing.',
     };
   }
   if (hour < 12) {
     return {
       title: 'Xayrli tong — おはよう',
-      subtitle: 'Kunning ilk daqiqalarida bir nechta so‘zni o‘rganib oling.',
+      subtitle: 'Kunning ilk nafasida bog‘ingizdagi navbatdagi bosqichni yakunlang.',
     };
   }
   if (hour < 18) {
     return {
       title: 'Xayrli kun — こんにちは',
-      subtitle: 'Qisqa tanaffusda o‘rganish yoki test bosqichini davom ettiring.',
+      subtitle: 'Qisqa tanaffusda 5 daqiqalik Zen mashg‘ulot bilan bilimingizni yangilang.',
     };
   }
   return {
     title: 'Xayrli kech — こんばんは',
-    subtitle: 'Tungi mashg‘ulot bilan uzoq muddatli xotirangizni mustahkamlang.',
+    subtitle: 'Kechki xotirjamlikda bugungi so‘zlarni mustahkamlab qo‘ying.',
   };
 }

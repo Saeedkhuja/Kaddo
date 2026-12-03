@@ -1,4 +1,4 @@
-import { BookOpen, LayoutGrid, PlusCircle } from 'lucide-react';
+import { Award, BookOpen, Compass, PlusCircle } from 'lucide-react';
 import { ActiveTab } from '../types';
 
 interface BottomNavProps {
@@ -12,17 +12,18 @@ export function BottomNav({ activeTab, onChangeTab, dueCount, totalCount }: Bott
   const tabs: {
     id: ActiveTab;
     label: string;
-    icon: typeof LayoutGrid;
+    icon: typeof Compass;
     badge?: number;
   }[] = [
-    { id: 'study', label: 'Bosh sahifa', icon: LayoutGrid, badge: dueCount > 0 ? dueCount : undefined },
+    { id: 'path', label: 'Yo‘l', icon: Compass, badge: dueCount > 0 ? dueCount : undefined },
     { id: 'dictionary', label: 'Lug‘at', icon: BookOpen, badge: totalCount > 0 ? totalCount : undefined },
     { id: 'add', label: 'Qo‘shish', icon: PlusCircle },
+    { id: 'achievements', label: 'Yutuqlar', icon: Award },
   ];
 
   return (
-    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe mac-glass bg-[#f2f2f7]/85 dark:bg-[#14161d]/85 border-t border-black/8 dark:border-white/10">
-      <div className="max-w-lg mx-auto px-2 h-16 grid grid-cols-3 gap-1 items-center">
+    <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 pb-safe zen-glass bg-[#F6F4EE]/90 dark:bg-[#0E1311]/90 border-t border-black/[0.08] dark:border-white/[0.08]">
+      <div className="max-w-lg mx-auto px-2 h-16 grid grid-cols-4 gap-1 items-center">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -33,22 +34,22 @@ export function BottomNav({ activeTab, onChangeTab, dueCount, totalCount }: Bott
               onClick={() => onChangeTab(tab.id)}
               className={`relative flex flex-col items-center justify-center gap-1 py-1.5 rounded-2xl transition-all active:scale-95 ${
                 isActive
-                  ? 'text-[#007aff] dark:text-[#0a84ff] font-semibold'
-                  : 'text-[#6e6e73] dark:text-[#8e8e93] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7]'
+                  ? 'text-[#2F6F4E] dark:text-[#52B788] font-semibold'
+                  : 'text-[#5E675D] dark:text-[#95A399] hover:text-[#1E241E] dark:hover:text-[#EDF1EC]'
               }`}
             >
               <div
-                className={`relative px-4 py-1 rounded-full transition-colors ${
-                  isActive ? 'bg-[#007aff]/12 dark:bg-[#0a84ff]/16' : ''
+                className={`relative px-3.5 py-1 rounded-full transition-colors ${
+                  isActive ? 'bg-[#2F6F4E]/14 dark:bg-[#52B788]/18' : ''
                 }`}
               >
                 <Icon className="w-5 h-5" />
                 {tab.badge !== undefined && (
                   <span
                     className={`tabular-nums absolute -top-1 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
-                      tab.id === 'study'
-                        ? 'bg-[#007aff] dark:bg-[#0a84ff] text-white'
-                        : 'bg-black/10 dark:bg-white/15 text-[#1d1d1f] dark:text-[#f5f5f7]'
+                      tab.id === 'path'
+                        ? 'bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311]'
+                        : 'bg-black/10 dark:bg-white/15 text-[#1E241E] dark:text-[#EDF1EC]'
                     }`}
                   >
                     {tab.badge > 99 ? '99+' : tab.badge}

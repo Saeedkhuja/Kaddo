@@ -1,12 +1,12 @@
 {
-  "name": "Night Knight — Kanji & Yapon Tili Akademiyasi",
-  "short_name": "Night Knight",
-  "description": "O‘zbek tilida yapon tili lug‘ati, 2 tomonlama test, Kanji mnemonikasi va uzoq muddatli xotira tizimi",
+  "name": "KotoZen — Yapon Tili & Kanji Bog‘i",
+  "short_name": "KotoZen",
+  "description": "Sokin Zen Bog‘i uslubida Skill Path darslar zanjiri, SM-2 takrorlash, 2 tomonlama test, Gemini AI va tezkor yaponcha ovoz.",
   "start_url": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#0c0e13",
-  "theme_color": "#0c0e13",
+  "background_color": "#0E1311",
+  "theme_color": "#0E1311",
   "icons": [
     {
       "src": "/icon.svg",

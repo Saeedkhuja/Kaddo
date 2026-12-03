@@ -1,18 +1,20 @@
 import { User } from '@supabase/supabase-js';
 import {
+  Award,
   BookOpen,
   Cloud,
   CloudOff,
+  Compass,
   Flame,
-  LayoutGrid,
   Loader2,
   Moon,
   PlusCircle,
   Settings,
+  Sparkles,
   Sun,
 } from 'lucide-react';
 import { ActiveTab, SyncState } from '../types';
-import { NightKnightEmblem } from './KnightIcon';
+import { ZenEmblem } from './ZenEmblem';
 
 interface HeaderProps {
   theme: 'dark' | 'light';
@@ -27,6 +29,8 @@ interface HeaderProps {
   syncError: string | null;
   onRetrySync: () => void;
   streakCount: number;
+  totalXp: number;
+  levelNumber: number;
   onSignIn: () => void;
 }
 
@@ -43,6 +47,8 @@ export function Header({
   syncError,
   onRetrySync,
   streakCount,
+  totalXp,
+  levelNumber,
   onSignIn,
 }: HeaderProps) {
   const avatarUrl = user?.user_metadata?.avatar_url as string | undefined;
@@ -50,90 +56,86 @@ export function Header({
   const navItems: {
     id: ActiveTab;
     label: string;
-    icon: typeof LayoutGrid;
+    icon: typeof Compass;
     badge?: number;
   }[] = [
-    { id: 'study', label: 'Bosh sahifa', icon: LayoutGrid, badge: dueCount > 0 ? dueCount : undefined },
+    { id: 'path', label: 'Yo‘l', icon: Compass, badge: dueCount > 0 ? dueCount : undefined },
     { id: 'dictionary', label: 'Lug‘at', icon: BookOpen, badge: totalCount > 0 ? totalCount : undefined },
     { id: 'add', label: 'Qo‘shish', icon: PlusCircle },
+    { id: 'achievements', label: 'Yutuqlar', icon: Award },
   ];
 
   return (
-    <header className="sticky top-0 z-30 pt-safe mac-glass bg-[#f2f2f7]/82 dark:bg-[#14161d]/82 border-b border-black/8 dark:border-white/8">
-      <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 flex items-center justify-between gap-3">
-        {/* Left: macOS Chrome Dots (Desktop) + Night Knight Brand */}
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="hidden lg:flex items-center gap-1.5 pr-1 shrink-0" aria-hidden="true">
-            <span className="w-3 h-3 rounded-full bg-[#ff5f57] border border-black/10" />
-            <span className="w-3 h-3 rounded-full bg-[#febc2e] border border-black/10" />
-            <span className="w-3 h-3 rounded-full bg-[#28c840] border border-black/10" />
+    <header className="sticky top-0 z-30 pt-safe zen-glass bg-[#F6F4EE]/85 dark:bg-[#0E1311]/85 border-b border-black/[0.07] dark:border-white/[0.08]">
+      <div className="max-w-5xl mx-auto px-3.5 sm:px-6 h-14 flex items-center justify-between gap-2.5">
+        {/* Left: KotoZen Brand + Sync */}
+        <button
+          type="button"
+          onClick={() => onChangeTab('path')}
+          className="flex items-center gap-2.5 min-w-0 text-left group"
+        >
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#2F6F4E] to-[#1B4332] border border-white/15 flex items-center justify-center text-[#EDF1EC] shadow-sm shrink-0">
+            <ZenEmblem className="w-5 h-5" />
           </div>
-
-          <button
-            type="button"
-            onClick={() => onChangeTab('study')}
-            className="flex items-center gap-2.5 min-w-0 text-left group"
-          >
-            <div className="w-9 h-9 rounded-[11px] bg-gradient-to-b from-[#1e2433] to-[#11141c] border border-white/12 flex items-center justify-center text-[#409cff] shadow-sm shrink-0">
-              <NightKnightEmblem className="w-5 h-5" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-[15px] font-bold tracking-tight truncate group-hover:text-[#007aff] dark:group-hover:text-[#409cff] transition-colors">
-                Night Knight
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <h1 className="text-sm sm:text-[15px] font-bold tracking-tight truncate group-hover:text-[#2F6F4E] dark:group-hover:text-[#52B788] transition-colors">
+                KotoZen
               </h1>
-              <div className="flex items-center gap-1.5 text-[11px] text-[#6e6e73] dark:text-[#9898a6]">
-                {user ? (
-                  syncState === 'syncing' ? (
-                    <span className="inline-flex items-center gap-1 text-[#007aff] dark:text-[#409cff] font-medium">
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                      Sinxronlanmoqda
-                    </span>
-                  ) : syncState === 'offline' ? (
-                    <span className="inline-flex items-center gap-1 text-[#c96a00] dark:text-[#ff9f0a] font-medium">
-                      <CloudOff className="w-3 h-3" />
-                      Oflayn
-                    </span>
-                  ) : syncState === 'error' ? (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRetrySync();
-                      }}
-                      title={syncError || 'Qayta sinxronlash'}
-                      className="inline-flex items-center gap-1 text-[#d70015] dark:text-[#ff453a] hover:underline font-medium"
-                    >
-                      <CloudOff className="w-3 h-3" />
-                      Qayta urinish
-                    </button>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-[#248a3d] dark:text-[#30d158] font-medium">
-                      <Cloud className="w-3 h-3" />
-                      Bulutda
-                    </span>
-                  )
-                ) : (
-                  <button
-                    type="button"
+              <span className="hidden sm:inline font-jp text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.07] text-[#5E675D] dark:text-[#95A399]">
+                言禅
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-[#5E675D] dark:text-[#95A399]">
+              {user ? (
+                syncState === 'syncing' ? (
+                  <span className="inline-flex items-center gap-1 text-[#2F6F4E] dark:text-[#52B788] font-medium">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    Sinxronlanmoqda
+                  </span>
+                ) : syncState === 'offline' ? (
+                  <span className="inline-flex items-center gap-1 text-[#C87A2B] dark:text-[#E0A458] font-medium">
+                    <CloudOff className="w-3 h-3" />
+                    Oflayn
+                  </span>
+                ) : syncState === 'error' ? (
+                  <span
                     onClick={(e) => {
                       e.stopPropagation();
-                      onSignIn();
+                      onRetrySync();
                     }}
-                    className="inline-flex items-center gap-1 text-[#007aff] dark:text-[#409cff] hover:underline font-medium"
+                    title={syncError || 'Qayta sinxronlash'}
+                    className="inline-flex items-center gap-1 text-[#c93b32] dark:text-[#ff6b6b] hover:underline font-medium cursor-pointer"
                   >
                     <CloudOff className="w-3 h-3" />
-                    Bulutga ulash
-                  </button>
-                )}
-              </div>
+                    Qayta urinish
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[#2F6F4E] dark:text-[#52B788] font-medium">
+                    <Cloud className="w-3 h-3" />
+                    Bulutda
+                  </span>
+                )
+              ) : (
+                <span
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSignIn();
+                  }}
+                  className="inline-flex items-center gap-1 text-[#2F6F4E] dark:text-[#52B788] hover:underline font-medium cursor-pointer"
+                >
+                  <CloudOff className="w-3 h-3" />
+                  Bulutga ulash
+                </span>
+              )}
             </div>
-          </button>
-        </div>
+          </div>
+        </button>
 
-        {/* Center: Desktop macOS Segmented Navigation */}
+        {/* Center: Desktop Segmented Zen Nav */}
         <nav
           aria-label="Asosiy navigatsiya"
-          className="hidden md:flex items-center p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08]"
+          className="hidden md:flex items-center p-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.07]"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -143,20 +145,24 @@ export function Header({
                 key={item.id}
                 type="button"
                 onClick={() => onChangeTab(item.id)}
-                className={`px-3.5 py-1.5 rounded-[9px] text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
+                className={`px-3 py-1.5 rounded-[9px] text-xs font-semibold inline-flex items-center gap-1.5 transition-all ${
                   isActive
-                    ? 'bg-white dark:bg-[#2a2e39] text-[#1d1d1f] dark:text-[#f5f5f7] shadow-sm'
-                    : 'text-[#6e6e73] dark:text-[#9898a6] hover:text-[#1d1d1f] dark:hover:text-[#f5f5f7]'
+                    ? 'bg-[#FFFDF9] dark:bg-[#1E2723] text-[#1E241E] dark:text-[#EDF1EC] shadow-sm'
+                    : 'text-[#5E675D] dark:text-[#95A399] hover:text-[#1E241E] dark:hover:text-[#EDF1EC]'
                 }`}
               >
-                <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-[#007aff] dark:text-[#0a84ff]' : ''}`} />
+                <Icon
+                  className={`w-3.5 h-3.5 ${
+                    isActive ? 'text-[#2F6F4E] dark:text-[#52B788]' : ''
+                  }`}
+                />
                 <span>{item.label}</span>
                 {item.badge !== undefined && (
                   <span
                     className={`tabular-nums px-1.5 py-0.5 rounded-md text-[10px] font-bold leading-none ${
-                      item.id === 'study'
-                        ? 'bg-[#007aff]/12 dark:bg-[#0a84ff]/20 text-[#007aff] dark:text-[#409cff]'
-                        : 'bg-black/[0.06] dark:bg-white/[0.1] text-[#6e6e73] dark:text-[#c7c7d1]'
+                      item.id === 'path'
+                        ? 'bg-[#2F6F4E]/15 dark:bg-[#52B788]/20 text-[#2F6F4E] dark:text-[#52B788]'
+                        : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#5E675D] dark:text-[#B8C4BC]'
                     }`}
                   >
                     {item.badge > 999 ? '999+' : item.badge}
@@ -167,12 +173,23 @@ export function Header({
           })}
         </nav>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Right: XP + Streak + Profile + Theme + Settings */}
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => onChangeTab('achievements')}
+            title="Daraja va XP"
+            className="tabular-nums inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#2F6F4E]/12 dark:bg-[#52B788]/15 text-[#2F6F4E] dark:text-[#52B788] border border-[#2F6F4E]/20 dark:border-[#52B788]/25 text-xs font-bold hover:opacity-90 transition-opacity"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>L{levelNumber}</span>
+            <span className="hidden sm:inline opacity-75">• {totalXp} XP</span>
+          </button>
+
           {streakCount > 0 && (
             <div
               title="Kunlik seriya (Streak)"
-              className="tabular-nums inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#ff9f0a]/14 text-[#b25000] dark:text-[#ff9f0a] border border-[#ff9f0a]/25 text-xs font-bold"
+              className="tabular-nums inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#C87A2B]/14 dark:bg-[#E0A458]/16 text-[#A35E17] dark:text-[#E0A458] border border-[#C87A2B]/25 dark:border-[#E0A458]/25 text-xs font-bold"
             >
               <Flame className="w-3.5 h-3.5 fill-current" />
               <span>{streakCount}</span>
@@ -183,7 +200,7 @@ export function Header({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="flex items-center gap-1.5 p-1 pr-2 rounded-full bg-white/80 dark:bg-white/[0.06] border border-black/8 dark:border-white/10 hover:border-[#007aff]/40 dark:hover:border-[#0a84ff]/40 transition-colors"
+              className="hidden sm:flex items-center gap-1.5 p-1 pr-2 rounded-full bg-[#FFFDF9] dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.08] hover:border-[#2F6F4E]/40 dark:hover:border-[#52B788]/40 transition-colors"
               title={user.email || 'Google hisobi'}
             >
               {avatarUrl ? (
@@ -193,11 +210,11 @@ export function Header({
                   className="w-6 h-6 rounded-full object-cover"
                 />
               ) : (
-                <div className="w-6 h-6 rounded-full bg-[#007aff] dark:bg-[#0a84ff] text-white text-xs font-bold flex items-center justify-center">
-                  {(user.email?.[0] || 'N').toUpperCase()}
+                <div className="w-6 h-6 rounded-full bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311] text-xs font-bold flex items-center justify-center">
+                  {(user.email?.[0] || 'K').toUpperCase()}
                 </div>
               )}
-              <span className="hidden sm:inline text-xs font-medium max-w-[90px] truncate">
+              <span className="text-xs font-medium max-w-[78px] truncate">
                 {user.user_metadata?.full_name?.split(' ')[0] || 'Profil'}
               </span>
             </button>
@@ -206,7 +223,7 @@ export function Header({
           <button
             type="button"
             onClick={onToggleTheme}
-            className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/80 dark:bg-white/[0.06] border border-black/8 dark:border-white/10 text-[#3a3a3c] dark:text-[#d1d1d6] hover:border-[#007aff]/40 dark:hover:border-[#0a84ff]/40 transition-colors"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-[#FFFDF9] dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.08] text-[#3B423B] dark:text-[#C5D1C8] hover:border-[#2F6F4E]/40 dark:hover:border-[#52B788]/40 transition-colors"
             aria-label={theme === 'dark' ? 'Yorug‘ rejim' : 'Tungi rejim'}
             title={theme === 'dark' ? 'Yorug‘ rejim' : 'Tungi rejim'}
           >
@@ -216,7 +233,7 @@ export function Header({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/80 dark:bg-white/[0.06] border border-black/8 dark:border-white/10 text-[#3a3a3c] dark:text-[#d1d1d6] hover:border-[#007aff]/40 dark:hover:border-[#0a84ff]/40 transition-colors"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl flex items-center justify-center bg-[#FFFDF9] dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.08] text-[#3B423B] dark:text-[#C5D1C8] hover:border-[#2F6F4E]/40 dark:hover:border-[#52B788]/40 transition-colors"
             aria-label="Sozlamalar"
             title="Sozlamalar"
           >

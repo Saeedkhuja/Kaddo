@@ -14,12 +14,12 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
       {toasts.map((toast) => {
         const styles =
           toast.type === 'error'
-            ? 'bg-white/95 dark:bg-[#23191b]/95 border-[#ff453a]/35 text-[#b51d14] dark:text-[#ffd6d3]'
+            ? 'bg-[#FFFDF9]/95 dark:bg-[#241616]/95 border-[#c93b32]/35 text-[#a1261e] dark:text-[#ffd6d3]'
             : toast.type === 'success'
-            ? 'bg-white/95 dark:bg-[#17231c]/95 border-[#30d158]/35 text-[#176b2c] dark:text-[#d2f7db]'
+            ? 'bg-[#FFFDF9]/95 dark:bg-[#15241C]/95 border-[#2F6F4E]/35 dark:border-[#52B788]/35 text-[#1E4F35] dark:text-[#D5F2E3]'
             : toast.type === 'humor'
-            ? 'bg-white/95 dark:bg-[#1b1d28]/95 border-[#5e5ce6]/35 text-[#3634a3] dark:text-[#e1e0ff]'
-            : 'bg-white/95 dark:bg-[#1c1f27]/95 border-black/10 dark:border-white/12 text-[#1d1d1f] dark:text-[#f5f5f7]';
+            ? 'bg-[#FFFDF9]/95 dark:bg-[#221D14]/95 border-[#C87A2B]/35 dark:border-[#E0A458]/35 text-[#8A4F16] dark:text-[#F7DFBE]'
+            : 'bg-[#FFFDF9]/95 dark:bg-[#161D1A]/95 border-black/10 dark:border-white/12 text-[#1E241E] dark:text-[#EDF1EC]';
 
         const Icon =
           toast.type === 'error'
@@ -33,7 +33,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto animate-pop-in mac-glass flex items-start gap-2.5 px-3.5 py-2.5 rounded-2xl border shadow-lg text-sm ${styles}`}
+            className={`pointer-events-auto animate-pop-in zen-glass flex items-start gap-2.5 px-3.5 py-2.5 rounded-2xl border shadow-lg text-sm ${styles}`}
           >
             <Icon className="w-4 h-4 shrink-0 mt-0.5 opacity-90" />
             <p className="flex-1 leading-snug text-xs sm:text-sm font-medium">{toast.message}</p>

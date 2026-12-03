@@ -1,13 +1,17 @@
+import { GoogleGenAI } from '@google/genai';
 import { GeminiMaleVoice, TtsMode } from '../types';
 
 const AUDIO_DB_NAME = 'yapon_anki_audio_db';
 const AUDIO_STORE = 'clips';
-const WORKING_TTS_MODEL_KEY = 'nk_working_tts_model_v1';
+const WORKING_TTS_MODEL_KEY = 'kotozen_working_tts_model_v2';
 
-export const GEMINI_MALE_VOICES: { id: GeminiMaleVoice; label: string; desc: string }[] = [
+export const GEMINI_STUDIO_VOICES: { id: GeminiMaleVoice; label: string; desc: string }[] = [
   { id: 'Charon', label: 'Charon — Vazmin erkak', desc: 'Past, jiddiy va tabiiy diktor ovozi' },
   { id: 'Orus', label: 'Orus — Aniq erkak', desc: 'Tiniq, qat’iy va ravon talaffuz' },
   { id: 'Fenrir', label: 'Fenrir — Jonli erkak', desc: 'Energiyali va tabiiy suhbat ohangi' },
+  { id: 'Iapetus', label: 'Iapetus — Tiniq diktor', desc: 'O‘quv darslari uchun sof talaffuz' },
+  { id: 'Kore', label: 'Kore — Qat’iy ayol', desc: 'Ravshan va mayin studiya ovozi' },
+  { id: 'Sulafat', label: 'Sulafat — Iliq ohang', desc: 'Sokin Zen darslari uchun yoqimli ovoz' },
 ];
 
 const MALE_VOICE_KEYWORDS = [
@@ -46,15 +50,17 @@ const FEMALE_ANIME_KEYWORDS = [
   'female',
 ];
 
+// Current Gemini 3.8 TTS models (fast Lite first for zero-sluggishness)
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+
 let activeAudio: HTMLAudioElement | null = null;
 let activeAudioUrl: string | null = null;
 let activeSpeakRequestId = 0;
 
-// Deduped background fetches so prefetch + immediate flip share one request
 const inFlightTts = new Map<string, Promise<Blob>>();
 const memoryWavCache = new Map<string, Blob>();
 
-function stopCurrentPlayback(): void {
+export function stopCurrentPlayback(): void {
   if (activeAudio) {
     activeAudio.pause();
     activeAudio.currentTime = 0;
@@ -112,7 +118,7 @@ async function getCachedWav(cacheKey: string): Promise<Blob | null> {
 }
 
 async function setCachedWav(cacheKey: string, blob: Blob): Promise<void> {
-  if (memoryWavCache.size > 120) {
+  if (memoryWavCache.size > 160) {
     const oldestKey = memoryWavCache.keys().next().value;
     if (oldestKey) memoryWavCache.delete(oldestKey);
   }
@@ -139,8 +145,22 @@ function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+function hasRiffHeader(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 && // R
+    bytes[1] === 0x49 && // I
+    bytes[2] === 0x46 && // F
+    bytes[3] === 0x46 && // F
+    bytes[8] === 0x57 && // W
+    bytes[9] === 0x41 && // A
+    bytes[10] === 0x56 && // V
+    bytes[11] === 0x45 // E
+  );
+}
+
 /**
- * Wraps raw 16-bit mono PCM bytes from Gemini TTS into a valid WAV Blob.
+ * Wraps raw 16-bit mono PCM bytes into a valid WAV Blob when no RIFF header is present.
  */
 function pcm16ToWavBlob(pcmBytes: Uint8Array, sampleRate = 24000): Blob {
   const numChannels = 1;
@@ -175,7 +195,7 @@ function pcm16ToWavBlob(pcmBytes: Uint8Array, sampleRate = 24000): Blob {
   return new Blob([buffer], { type: 'audio/wav' });
 }
 
-async function playWavBlob(blob: Blob, speed = 1): Promise<void> {
+async function playAudioBlob(blob: Blob, speed = 1): Promise<void> {
   stopCurrentPlayback();
   const url = URL.createObjectURL(blob);
   activeAudioUrl = url;
@@ -210,16 +230,10 @@ async function playWavBlob(blob: Blob, speed = 1): Promise<void> {
   });
 }
 
-// Put known reliable Gemini preview TTS model first to avoid 404 roundtrip latency
-const TTS_CANDIDATE_MODELS = [
-  'gemini-2.5-flash-preview-tts',
-  'gemini-3.8-flash-lite-tts',
-  'gemini-3.8-flash-tts',
-];
-
 function getSavedWorkingTtsModel(): string | null {
   try {
-    return localStorage.getItem(WORKING_TTS_MODEL_KEY);
+    const val = localStorage.getItem(WORKING_TTS_MODEL_KEY);
+    return val && TTS_MODELS.includes(val) ? val : null;
   } catch {
     return null;
   }
@@ -233,81 +247,76 @@ function setSavedWorkingTtsModel(modelId: string): void {
   }
 }
 
-async function fetchGeminiMaleTts(
+async function fetchGeminiTtsAudio(
   text: string,
   apiKey: string,
   voiceName: GeminiMaleVoice
 ): Promise<Blob> {
+  const ai = new GoogleGenAI({ apiKey: apiKey.trim(), apiVersion: 'v1beta' });
   const savedModel = getSavedWorkingTtsModel();
   const modelsToTry = savedModel
-    ? [savedModel, ...TTS_CANDIDATE_MODELS.filter((m) => m !== savedModel)]
-    : TTS_CANDIDATE_MODELS;
+    ? [savedModel, ...TTS_MODELS.filter((m) => m !== savedModel)]
+    : TTS_MODELS;
 
-  let res: Response | null = null;
+  let lastErr: unknown = null;
+
   for (const modelId of modelsToTry) {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      modelId
-    )}:generateContent?key=${encodeURIComponent(apiKey.trim())}`;
-
-    const attemptRes = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [{ text }],
-          },
-        ],
-        generationConfig: {
-          responseModalities: ['AUDIO'],
-          speechConfig: {
-            voiceConfig: {
-              prebuiltVoiceConfig: {
-                voiceName,
-              },
+    try {
+      const interaction = await ai.interactions.create(
+        {
+          model: modelId,
+          store: false,
+          input: [
+            {
+              type: 'user_input',
+              content: [
+                {
+                  type: 'text',
+                  text,
+                  annotations: [
+                    {
+                      type: 'speech_metadata',
+                      style: 'clear, calm, natural Japanese pronunciation',
+                    },
+                  ],
+                },
+              ],
             },
+          ],
+          response_format: { type: 'audio' },
+          generation_config: {
+            speech_config: [{ voice: voiceName }],
           },
         },
-      }),
-    });
+        { timeout_ms: 12000 }
+      );
 
-    if (attemptRes.ok) {
+      const audioOut = interaction.output_audio;
+      if (!audioOut?.data) {
+        throw new Error('Gemini TTS audio qaytarmadi');
+      }
+
       setSavedWorkingTtsModel(modelId);
-      res = attemptRes;
-      break;
+
+      const rawBytes = base64ToUint8Array(audioOut.data);
+      const mimeType = (audioOut.mime_type || 'audio/wav').toLowerCase();
+
+      if (hasRiffHeader(rawBytes) || mimeType.includes('wav')) {
+        return new Blob([rawBytes], { type: 'audio/wav' });
+      }
+      if (mimeType.includes('mp3') || mimeType.includes('mpeg')) {
+        return new Blob([rawBytes], { type: 'audio/mpeg' });
+      }
+
+      const rateMatch = mimeType.match(/rate=(\d+)/i);
+      const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+      return pcm16ToWavBlob(rawBytes, sampleRate);
+    } catch (err) {
+      lastErr = err;
     }
-
-    if (attemptRes.status !== 404) {
-      throw new Error(`Gemini TTS xatoligi: ${attemptRes.status}`);
-    }
   }
 
-  if (!res) {
-    throw new Error('Gemini TTS modeli topilmadi');
-  }
-
-  const json = await res.json();
-  const part = json?.candidates?.[0]?.content?.parts?.find(
-    (p: { inlineData?: { data?: string; mimeType?: string } }) => p?.inlineData?.data
-  );
-  const inlineData = part?.inlineData;
-  if (!inlineData?.data) {
-    throw new Error('Gemini TTS audio qaytarmadi');
-  }
-
-  const mimeType: string = inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000';
-  const rawBytes = base64ToUint8Array(inlineData.data);
-
-  if (mimeType.includes('wav')) {
-    return new Blob([rawBytes], { type: 'audio/wav' });
-  }
-  if (mimeType.includes('mp3') || mimeType.includes('mpeg')) {
-    return new Blob([rawBytes], { type: 'audio/mpeg' });
-  }
-
-  const rateMatch = mimeType.match(/rate=(\d+)/i);
-  const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-  return pcm16ToWavBlob(rawBytes, sampleRate);
+  throw lastErr instanceof Error ? lastErr : new Error('Gemini TTS bilan bog‘lanib bo‘lmadi');
 }
 
 function getOrFetchGeminiWav(
@@ -322,7 +331,7 @@ function getOrFetchGeminiWav(
   const promise = (async () => {
     const cached = await getCachedWav(cacheKey);
     if (cached) return cached;
-    const blob = await fetchGeminiMaleTts(text, apiKey, voiceName);
+    const blob = await fetchGeminiTtsAudio(text, apiKey, voiceName);
     await setCachedWav(cacheKey, blob);
     return blob;
   })().finally(() => {
@@ -350,7 +359,7 @@ function scoreMaleJapaneseVoice(voice: SpeechSynthesisVoice): number {
   return score;
 }
 
-export function pickBestMaleDeviceVoice(preferredName?: string): {
+export function pickBestDeviceVoice(preferredName?: string): {
   voice: SpeechSynthesisVoice | null;
   isExplicitlyMale: boolean;
 } {
@@ -394,15 +403,23 @@ function speakWithWebSpeech(
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'ja-JP';
 
-    const { voice, isExplicitlyMale } = pickBestMaleDeviceVoice(preferredVoiceName);
+    const { voice, isExplicitlyMale } = pickBestDeviceVoice(preferredVoiceName);
     if (voice) {
       utterance.voice = voice;
     }
-    utterance.pitch = isExplicitlyMale ? 0.96 : 0.85;
-    utterance.rate = 0.94 * speed;
+    utterance.pitch = isExplicitlyMale ? 0.96 : 0.92;
+    utterance.rate = 0.95 * speed;
 
-    utterance.onend = () => resolve();
-    utterance.onerror = () => resolve();
+    // Fallback safety timer in case a headless/broken synth never fires onend
+    const guardTimer = setTimeout(() => resolve(), 6000);
+    utterance.onend = () => {
+      clearTimeout(guardTimer);
+      resolve();
+    };
+    utterance.onerror = () => {
+      clearTimeout(guardTimer);
+      resolve();
+    };
     window.speechSynthesis.speak(utterance);
   });
 }
@@ -421,7 +438,7 @@ export interface SpeakResult {
 }
 
 /**
- * Silently warms the IndexedDB cache for upcoming words so flip-to-audio plays in <15ms ("darrov").
+ * Proactively warms IndexedDB & Memory cache for upcoming stage words so playback is instantaneous (<15ms).
  */
 export function prefetchJapaneseAudio(
   texts: string[],
@@ -432,17 +449,27 @@ export function prefetchJapaneseAudio(
   const key = apiKey?.trim();
   if (!key || ttsMode === 'webspeech') return;
 
-  const unique = Array.from(
-    new Set(texts.map((t) => t.trim()).filter(Boolean))
-  ).slice(0, 3);
+  const unique = Array.from(new Set(texts.map((t) => t.trim()).filter(Boolean))).slice(0, 5);
+  let idx = 0;
 
-  for (const t of unique) {
-    const cacheKey = `${geminiVoice}:${t}`;
-    if (memoryWavCache.has(cacheKey) || inFlightTts.has(cacheKey)) continue;
-    void getOrFetchGeminiWav(t, key, geminiVoice).catch(() => {
-      // Ignore silent prefetch errors
-    });
-  }
+  const runNext = async () => {
+    while (idx < unique.length) {
+      const target = unique[idx++];
+      const cacheKey = `${geminiVoice}:${target}`;
+      if (memoryWavCache.has(cacheKey) || inFlightTts.has(cacheKey)) continue;
+      try {
+        const cached = await getCachedWav(cacheKey);
+        if (!cached) {
+          await getOrFetchGeminiWav(target, key, geminiVoice);
+        }
+      } catch {
+        // Silent background warmup
+      }
+    }
+  };
+
+  // Run with concurrency 2 so stage audio warms up fast without flooding
+  void Promise.all([runNext(), runNext()]);
 }
 
 export async function speakJapanese({
@@ -457,51 +484,45 @@ export async function speakJapanese({
   if (!cleanText) return { engine: 'webspeech' };
 
   const reqId = ++activeSpeakRequestId;
-  const shouldTryGemini =
-    ttsMode === 'gemini' || (ttsMode === 'auto' && Boolean(apiKey?.trim()));
+  const hasKey = Boolean(apiKey?.trim());
+  const shouldTryGemini = ttsMode === 'gemini' || (ttsMode === 'auto' && hasKey);
 
   if (shouldTryGemini && apiKey?.trim()) {
     const cacheKey = `${geminiVoice}:${cleanText}`;
     try {
+      // 1. Memory cache -> instant <5ms playback
       const mem = memoryWavCache.get(cacheKey);
       if (mem) {
         if (reqId !== activeSpeakRequestId) return { engine: 'gemini-cache' };
-        await playWavBlob(mem, speed);
+        await playAudioBlob(mem, speed);
         return { engine: 'gemini-cache' };
       }
 
+      // 2. IndexedDB persistent cache -> instant <15ms playback
       const cached = await getCachedWav(cacheKey);
       if (cached) {
         if (reqId !== activeSpeakRequestId) return { engine: 'gemini-cache' };
-        await playWavBlob(cached, speed);
+        await playAudioBlob(cached, speed);
         return { engine: 'gemini-cache' };
       }
 
-      // In 'auto' mode, cap waiting at 1800ms so card flip NEVER feels sluggish;
-      // if Gemini takes longer, start WebSpeech immediately while caching continues in background
+      // 3. Uncached in 'auto' mode: zero-wait hybrid!
+      // If device has a Japanese voice, play it IMMEDIATELY (0ms lag!) while Gemini warms cache in background
+      // for crystal-clear replay. If no local Japanese voice exists, fetch Gemini directly.
       const fetchPromise = getOrFetchGeminiWav(cleanText, apiKey, geminiVoice);
       if (ttsMode === 'auto') {
-        const timeoutToken = Symbol('timeout');
-        const raceResult = await Promise.race([
-          fetchPromise,
-          new Promise<typeof timeoutToken>((resolve) =>
-            setTimeout(() => resolve(timeoutToken), 1800)
-          ),
-        ]);
-
-        if (reqId !== activeSpeakRequestId) return { engine: 'webspeech' };
-
-        if (raceResult === timeoutToken) {
+        const hasLocalJa = getJapaneseDeviceVoices().length > 0;
+        if (hasLocalJa) {
+          void fetchPromise.catch(() => undefined);
+          if (reqId !== activeSpeakRequestId) return { engine: 'webspeech' };
           await speakWithWebSpeech(cleanText, deviceVoice, speed);
           return { engine: 'webspeech' };
         }
-        await playWavBlob(raceResult, speed);
-        return { engine: 'gemini-live' };
       }
 
       const wavBlob = await fetchPromise;
       if (reqId !== activeSpeakRequestId) return { engine: 'gemini-live' };
-      await playWavBlob(wavBlob, speed);
+      await playAudioBlob(wavBlob, speed);
       return { engine: 'gemini-live' };
     } catch {
       if (reqId !== activeSpeakRequestId) return { engine: 'webspeech' };

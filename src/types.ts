@@ -34,7 +34,7 @@ export interface Card {
 
 export type GeminiModel = string;
 export type TtsMode = 'auto' | 'gemini' | 'webspeech';
-export type GeminiMaleVoice = 'Charon' | 'Orus' | 'Fenrir';
+export type GeminiMaleVoice = 'Charon' | 'Orus' | 'Fenrir' | 'Iapetus' | 'Kore' | 'Sulafat';
 
 export type StudyPhase = 'learn' | 'test';
 export type TestDirection = 'kanji_to_meaning' | 'meaning_to_kanji' | 'both';
@@ -59,7 +59,7 @@ export interface UserSettings {
   updatedAt: string;
 }
 
-export type ActiveTab = 'study' | 'dictionary' | 'add';
+export type ActiveTab = 'path' | 'dictionary' | 'add' | 'achievements';
 
 export type SyncState = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -67,4 +67,34 @@ export interface ToastItem {
   id: string;
   type: 'success' | 'error' | 'info' | 'humor';
   message: string;
+}
+
+export interface XpProgressState {
+  totalXp: number;
+  dailyXp: number;
+  lastActivityDate: string; // YYYY-MM-DD
+  learnedToday: number;
+  bestComboToday: number;
+  bestComboAllTime: number;
+  lessonsCompleted: number;
+  sketchPractices: number;
+  completedStageKeys: string[];
+  claimedQuestKeys: string[];
+  unlockedBadges: string[];
+  freePathMode: boolean;
+}
+
+export interface SkillStage {
+  key: string;
+  deck: string;
+  order: number;
+  title: string;
+  kind: 'lesson' | 'checkpoint';
+  cardIds: string[];
+  newCount: number;
+  dueCount: number;
+  masteredCount: number;
+  isUnlocked: boolean;
+  isCompleted: boolean;
+  stars: 0 | 1 | 2 | 3;
 }

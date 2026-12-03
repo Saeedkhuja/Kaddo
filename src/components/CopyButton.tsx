@@ -39,8 +39,8 @@ export function CopyButton({
       aria-label={title}
       className={`inline-flex items-center justify-center gap-1 rounded-lg transition-all active:scale-95 ${
         copied
-          ? 'text-[#248a3d] dark:text-[#30d158] bg-[#30d158]/14'
-          : 'text-[#6e6e73] dark:text-[#9898a6] hover:text-[#007aff] dark:hover:text-[#409cff] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
+          ? 'text-[#2F6F4E] dark:text-[#52B788] bg-[#2F6F4E]/15 dark:bg-[#52B788]/18'
+          : 'text-[#5E675D] dark:text-[#95A399] hover:text-[#2F6F4E] dark:hover:text-[#52B788] bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
       } ${iconOnly ? 'w-7 h-7' : 'px-2 py-1 text-[11px] font-medium'} ${className}`}
     >
       {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}

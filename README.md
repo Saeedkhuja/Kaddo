@@ -1,13 +1,13 @@
-# Night Knight — Kanji & Yapon Tili Akademiyasi
+# KotoZen (言禅) — Zen Skill-Path Yapon Tili & Kanji Akademiyasi
 
-macOS uslubidagi minimalistik dizayn, **alohida O‘rganish va 2 tomonlama Test bosqichlari**, **tabiiy yaponcha misol gaplar**, **Gemini AI** va **uzoq muddatli SM-2 xotira tizimi**ga ega veb-ilova.
+Sokin Zen Bog‘i estetikasida qurilgan, **Skill Path (bosqichma-bosqich darslar zanjiri)**, **XP va Kunlik Missiyalar**, **Combo va Yutuq nishonlari**, **2 tomonlama Test**, **SM-2 uzoq muddatli xotira**, **rasmiy `@google/genai` SDK** va **tezkor gibrid TTS** ga ega veb-ilova.
 
 ## Asosiy imkoniyatlar
-- **O‘rganish va Test alohida:** Yangi so‘zlarni shoshilmasdan o‘rganing, so‘ngra uzoq muddatli xotira uchun testdan o‘tkazing (`< 1 daq` siklida qolib ketmasdan).
-- **2 tomonlama Test:**
-  1. `Kanji → かな → O‘zbekcha tarjima`
-  2. `かな + O‘zbekcha tarjima → Kanji yozish` (klaviatura va qo‘lda chizish taxtasi)
-- **Darhol Avto-ovoz:** Karta o‘girilishi bilan keshlangan tezkor yaponcha talaffuz avtomatik ijro etiladi.
-- **Tabiiy gaplar:** Har bir kanji uchun kundalik hayotda ishlatiladigan jonli gaplar va tarjima.
-- **Erkin bo‘lim va maqsad nazorati:** Bir nechta bo‘limni (masalan 3 ta deck = ~150 ta so‘z) birlashtirib o‘rganing yoki kunlik maqsadni xohishingizcha sozlang.
-- **Google + Supabase bulutli sinxronizatsiya.**
+- **Zen Skill Path:** Har bir bo‘lim (deck) 6 so‘zlik qulay bosqichlarga va sinov darvozalariga (Checkpoint) bo‘linadi. Tartibli yo‘l yoki Erkin kirish rejimini tanlash mumkin.
+- **O‘yinlashtirilgan rivojlanish:** XP, 8 ta Zen daraja (*Shoshinsha* → *Sensei*), Combo seriyalar, 3 ta Kunlik missiya va 10 ta Yutuq nishoni.
+- **O‘rganish va 2 tomonlama Sinov:**
+  1. `Kanji → 4-variantli Viktorina / Ma’no` va `Ovozdan topish`
+  2. `かな + Ma’no → Kanji yozish` (klaviatura va Zen Xattotlik chizish taxtasi)
+- **Rasmiy Gemini AI (`@google/genai`):** `gemini-4-hydrogen` / `gemini-3.5-flash-lite` orqali tezkor JSON Schema lug‘at yaratish va mavjud kartalarni audit qilish.
+- **Gibrid 0ms Yaponcha Ovoz:** Keshlangan Gemini 3.8 TTS (`gemini-3.8-flash-lite-tts` / `gemini-3.8-flash-tts`) + keshlanmagan bo‘lsa darhol qurilma ovozi bilan ijro va fonda oldindan yuklash.
+- **100% Supabase Mosligi:** Mavjud `cards` va `user_settings` jadvallari bilan to‘liq bulutli sinxronizatsiya va Google hisobi.

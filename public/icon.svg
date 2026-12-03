@@ -1,30 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
   <defs>
-    <linearGradient id="nk-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#1a1f2b"/>
-      <stop offset="100%" stop-color="#0b0d12"/>
+    <linearGradient id="kz-bg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E352B" />
+      <stop offset="100%" stop-color="#0F1B16" />
     </linearGradient>
-    <radialGradient id="nk-glow" cx="50%" cy="28%" r="60%">
-      <stop offset="0%" stop-color="#0a84ff" stop-opacity="0.28"/>
-      <stop offset="65%" stop-color="#5e5ce6" stop-opacity="0.08"/>
-      <stop offset="100%" stop-color="#0b0d12" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="nk-silver" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#f5f5f7"/>
-      <stop offset="55%" stop-color="#cfd6e6"/>
-      <stop offset="100%" stop-color="#8da8d6"/>
-    </linearGradient>
-    <linearGradient id="nk-accent" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#409cff"/>
-      <stop offset="100%" stop-color="#5e5ce6"/>
+    <linearGradient id="kz-jade" x1="24" y1="22" x2="104" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#74C69D" />
+      <stop offset="100%" stop-color="#2F6F4E" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#nk-bg)"/>
-  <rect x="6" y="6" width="500" height="500" rx="110" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="4"/>
-  <circle cx="256" cy="240" r="210" fill="url(#nk-glow)"/>
-  <!-- Crescent Moon -->
-  <path d="M312 108c-62 8-110 61-110 126 0 70 57 127 127 127 32 0 62-12 84-32-18 52-68 90-127 90-74 0-134-60-134-134 0-71 55-129 125-133 12-1 24 0 35 2z" fill="url(#nk-accent)" opacity="0.9"/>
-  <!-- Minimalist Knight Shield / Visor Crest -->
-  <path d="M256 154l76 34v68c0 54-32 98-76 118-44-20-76-64-76-118v-68l76-34z" fill="none" stroke="url(#nk-silver)" stroke-width="14" stroke-linejoin="round"/>
-  <path d="M214 236h84M256 184v150" stroke="url(#nk-silver)" stroke-width="12" stroke-linecap="round" opacity="0.88"/>
+  <rect width="128" height="128" rx="30" fill="url(#kz-bg)" />
+  <circle
+    cx="64"
+    cy="64"
+    r="37"
+    stroke="url(#kz-jade)"
+    stroke-width="8.5"
+    stroke-linecap="round"
+    stroke-dasharray="198 38"
+    transform="rotate(-28 64 64)"
+  />
+  <path
+    d="M64 82V50"
+    stroke="#F6F4EE"
+    stroke-width="4.5"
+    stroke-linecap="round"
+  />
+  <path
+    d="M64 63C52 63 46 54 46 44C56 44 64 51 64 63Z"
+    fill="#74C69D"
+  />
+  <path
+    d="M64 55C75 55 82 47 82 38C72 38 64 45 64 55Z"
+    fill="#E0A458"
+  />
+  <ellipse cx="64" cy="86" rx="14" ry="4" fill="#F6F4EE" fill-opacity="0.22" />
 </svg>

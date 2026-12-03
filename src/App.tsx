@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from '@supabase/supabase-js';
+import { AchievementsTab } from './components/AchievementsTab';
 import { AddWordsTab } from './components/AddWordsTab';
 import { BottomNav } from './components/BottomNav';
 import { DictionaryTab } from './components/DictionaryTab';
 import { Header } from './components/Header';
 import { SettingsModal } from './components/SettingsModal';
-import { StudyTab } from './components/StudyTab';
+import { SkillPathTab } from './components/SkillPathTab';
 import { ToastContainer } from './components/ToastContainer';
+import {
+  applyProgressUpdate,
+  getLevelInfo,
+  ProgressMutationInput,
+} from './lib/gamification';
 import { applySm2Review, isCardDue, markCardLearned } from './lib/sm2';
 import {
+  createDefaultProgress,
   createUuid,
   DeletionTombstoneMap,
   ensureUuid,
@@ -17,14 +24,18 @@ import {
   loadCardsSync,
   loadDeletedTombstonesFallbackIdb,
   loadDeletedTombstonesSync,
+  loadProgressFallbackIdb,
+  loadProgressSync,
   loadSettingsSync,
   mergeCards,
   normalizeCard,
   normalizeGeminiModel,
+  normalizeVoice,
   pruneConfirmedTombstones,
   requestPersistentStorage,
   saveCardsLocal,
   saveDeletedTombstones,
+  saveProgressLocal,
   saveSettingsLocal,
   updateStreakOnReview,
 } from './lib/storage';
@@ -39,12 +50,23 @@ import {
   upsertCloudSettings,
 } from './lib/supabase';
 import { speakJapanese } from './lib/tts';
-import { ActiveTab, Card, ReviewRating, SyncState, ToastItem, UserSettings } from './types';
+import {
+  ActiveTab,
+  Card,
+  ReviewRating,
+  SyncState,
+  ToastItem,
+  UserSettings,
+  XpProgressState,
+} from './types';
 
 export function App() {
   const [cards, setCards] = useState<Card[]>(() => loadCardsSync());
   const [settings, setSettings] = useState<UserSettings>(() => loadSettingsSync());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('study');
+  const [progress, setProgress] = useState<XpProgressState>(() =>
+    loadProgressSync(loadCardsSync(), loadSettingsSync().streakCount)
+  );
+  const [activeTab, setActiveTab] = useState<ActiveTab>('path');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [syncState, setSyncState] = useState<SyncState>('local');
@@ -53,12 +75,14 @@ export function App() {
 
   const cardsRef = useRef<Card[]>(cards);
   const settingsRef = useRef<UserSettings>(settings);
+  const progressRef = useRef<XpProgressState>(progress);
   const tombstonesRef = useRef<DeletionTombstoneMap>(loadDeletedTombstonesSync());
   const syncInFlightRef = useRef(false);
   const pendingResyncUserRef = useRef<User | null>(null);
 
   cardsRef.current = cards;
   settingsRef.current = settings;
+  progressRef.current = progress;
 
   const notify = useCallback((type: ToastItem['type'], message: string) => {
     const id = createUuid();
@@ -72,7 +96,7 @@ export function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  // Apply Night Knight Dark / Clean Light theme to <html>
+  // Apply Calm Zen Garden Dark (#0E1311) / Light (#F6F4EE) theme to <html>
   useEffect(() => {
     const root = document.documentElement;
     if (settings.theme === 'dark') {
@@ -82,7 +106,7 @@ export function App() {
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', settings.theme === 'dark' ? '#0c0e13' : '#f2f2f7');
+      metaTheme.setAttribute('content', settings.theme === 'dark' ? '#0E1311' : '#F6F4EE');
     }
   }, [settings.theme]);
 
@@ -97,22 +121,28 @@ export function App() {
     }
   }, [notify]);
 
-  // Request persistent storage & recover cards/tombstones from IndexedDB if localStorage was cleared
+  // Recover cards/tombstones/progress from IndexedDB if localStorage was cleared
   useEffect(() => {
     requestPersistentStorage();
-    void Promise.all([loadCardsFallbackIdb(), loadDeletedTombstonesFallbackIdb()]).then(
-      ([recoveredCards, recoveredTombstones]) => {
-        if (Object.keys(recoveredTombstones).length > 0) {
-          tombstonesRef.current = { ...recoveredTombstones, ...tombstonesRef.current };
-          saveDeletedTombstones(tombstonesRef.current);
-        }
-        if (cardsRef.current.length === 0 && recoveredCards.length > 0) {
-          const filtered = mergeCards(recoveredCards, [], tombstonesRef.current);
-          cardsRef.current = filtered;
-          setCards(filtered);
-        }
+    void Promise.all([
+      loadCardsFallbackIdb(),
+      loadDeletedTombstonesFallbackIdb(),
+      loadProgressFallbackIdb(),
+    ]).then(([recoveredCards, recoveredTombstones, recoveredProgress]) => {
+      if (Object.keys(recoveredTombstones).length > 0) {
+        tombstonesRef.current = { ...recoveredTombstones, ...tombstonesRef.current };
+        saveDeletedTombstones(tombstonesRef.current);
       }
-    );
+      if (cardsRef.current.length === 0 && recoveredCards.length > 0) {
+        const filtered = mergeCards(recoveredCards, [], tombstonesRef.current);
+        cardsRef.current = filtered;
+        setCards(filtered);
+      }
+      if (recoveredProgress && progressRef.current.totalXp === 0 && recoveredProgress.totalXp > 0) {
+        progressRef.current = recoveredProgress;
+        setProgress(recoveredProgress);
+      }
+    });
   }, []);
 
   const formatSyncError = (err: unknown): string => {
@@ -157,7 +187,6 @@ export function App() {
       setSyncState('syncing');
       setSyncError(null);
       try {
-        // 1. Flush any pending local deletions to Supabase BEFORE fetching cloud cards
         const pendingDeleteIds = Object.entries(tombstonesRef.current)
           .filter(([, entry]) => !entry.cloudDeleted)
           .map(([id]) => id);
@@ -173,17 +202,14 @@ export function App() {
           saveDeletedTombstones(nextTombs);
         }
 
-        // 2. Fetch cloud cards & settings
         const [cloudCards, cloudSettings] = await Promise.all([
           fetchCloudCards(signedInUser),
           fetchCloudSettings(signedInUser),
         ]);
 
-        // 3. Re-read latest local state & tombstones AFTER await so concurrent deletes/adds are never overwritten
         const latestTombstones = tombstonesRef.current;
         const latestLocalCards = cardsRef.current.length > 0 ? cardsRef.current : loadCardsSync();
 
-        // If cloud still returned a card that has an active newer local tombstone, queue re-delete
         const stillInCloudTombstoneIds: string[] = [];
         for (const c of cloudCards) {
           const tomb = latestTombstones[c.id];
@@ -228,6 +254,7 @@ export function App() {
         }
 
         const localSettings = settingsRef.current;
+        let resolvedStreak = localSettings.streakCount;
         if (cloudSettings) {
           const cloudTime = new Date(cloudSettings.updatedAt || 0).getTime();
           const localTime = new Date(localSettings.updatedAt || 0).getTime();
@@ -237,9 +264,11 @@ export function App() {
                   ...localSettings,
                   ...cloudSettings,
                   geminiModel: normalizeGeminiModel(cloudSettings.geminiModel),
+                  ttsVoice: normalizeVoice(cloudSettings.ttsVoice),
                   geminiApiKey: cloudSettings.geminiApiKey || localSettings.geminiApiKey,
                 }
               : localSettings;
+          resolvedStreak = mergedSettings.streakCount;
           settingsRef.current = mergedSettings;
           setSettings(mergedSettings);
           saveSettingsLocal(mergedSettings);
@@ -248,6 +277,16 @@ export function App() {
           }
         } else {
           await upsertCloudSettings(signedInUser, localSettings);
+        }
+
+        // Seed XP baseline cleanly if device had 0 XP before cloud cards synced
+        if (progressRef.current.totalXp === 0 && merged.length > 0) {
+          const seeded = createDefaultProgress(merged, resolvedStreak);
+          if (seeded.totalXp > 0) {
+            progressRef.current = seeded;
+            setProgress(seeded);
+            saveProgressLocal(seeded);
+          }
         }
 
         setSyncState('synced');
@@ -350,6 +389,42 @@ export function App() {
     [user, handleCloudSyncError]
   );
 
+  const todayReviewsCount = useMemo(() => {
+    return settings.lastStudyDate === getTodayDateString() ? settings.dailyReviews : 0;
+  }, [settings.lastStudyDate, settings.dailyReviews]);
+
+  const handleRecordProgress = useCallback(
+    (input: ProgressMutationInput) => {
+      const todayCount =
+        settingsRef.current.lastStudyDate === getTodayDateString()
+          ? settingsRef.current.dailyReviews
+          : 0;
+      const result = applyProgressUpdate(progressRef.current, input, {
+        cards: cardsRef.current,
+        streakCount: settingsRef.current.streakCount,
+        todayReviews: todayCount,
+      });
+      progressRef.current = result.nextProgress;
+      setProgress(result.nextProgress);
+      saveProgressLocal(result.nextProgress);
+
+      for (const q of result.newlyClaimedQuests) {
+        notify('humor', `Kunlik missiya bajarildi: ${q.title} (+${q.rewardXp} XP)!`);
+      }
+      for (const b of result.newlyUnlockedBadges) {
+        notify('success', `Yangi yutuq ochildi: ${b.title} (+${b.xpReward} XP)!`);
+      }
+    },
+    [notify]
+  );
+
+  const handleToggleFreePath = useCallback((enabled: boolean) => {
+    const next: XpProgressState = { ...progressRef.current, freePathMode: enabled };
+    progressRef.current = next;
+    setProgress(next);
+    saveProgressLocal(next);
+  }, []);
+
   const handleMarkLearned = useCallback(
     (cardId: string) => {
       const current = cardsRef.current;
@@ -421,6 +496,15 @@ export function App() {
       commitCards(nextCards, dedupedNew);
     },
     [commitCards]
+  );
+
+  const handleQuickAddPack = useCallback(
+    (packCards: Card[], packTitle: string) => {
+      handleAddCards(packCards);
+      setActiveTab('path');
+      notify('success', `«${packTitle}» (${packCards.length} ta so‘z) yo‘lga qo‘shildi!`);
+    },
+    [handleAddCards, notify]
   );
 
   const handleUpdateCard = useCallback(
@@ -619,12 +703,10 @@ export function App() {
     return cards.filter((c) => isCardDue(c, now)).length;
   }, [cards]);
 
-  const todayReviewsCount = useMemo(() => {
-    return settings.lastStudyDate === getTodayDateString() ? settings.dailyReviews : 0;
-  }, [settings.lastStudyDate, settings.dailyReviews]);
+  const levelInfo = useMemo(() => getLevelInfo(progress.totalXp), [progress.totalXp]);
 
   return (
-    <div className="min-h-screen flex flex-col pb-28 md:pb-10 nk-ambient">
+    <div className="min-h-screen flex flex-col pb-28 md:pb-10 zen-ambient">
       <Header
         theme={settings.theme}
         onToggleTheme={() =>
@@ -642,21 +724,27 @@ export function App() {
           if (user) void syncWithCloud(user);
         }}
         streakCount={settings.streakCount}
+        totalXp={progress.totalXp}
+        levelNumber={levelInfo.current.level}
         onSignIn={() => void handleGoogleSignIn()}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       <main className="flex-1 w-full max-w-4xl mx-auto px-3.5 sm:px-6 pt-5 pb-6">
-        {activeTab === 'study' && (
-          <StudyTab
+        {activeTab === 'path' && (
+          <SkillPathTab
             cards={cards}
             settings={settings}
+            progress={progress}
             todayReviews={todayReviewsCount}
             onUpdateSettings={handleUpdateSettings}
+            onToggleFreePath={handleToggleFreePath}
             onMarkLearned={handleMarkLearned}
             onReviewCard={handleReviewCard}
+            onRecordProgress={handleRecordProgress}
             onSpeak={handleSpeak}
+            onQuickAddPack={handleQuickAddPack}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
             hasGoogleUser={Boolean(user)}
@@ -675,6 +763,7 @@ export function App() {
             onDeleteCard={handleDeleteCard}
             onDeleteCards={handleDeleteCards}
             onResetAllProgress={handleResetAllProgress}
+            onQuickAddPack={handleQuickAddPack}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
             onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
@@ -691,9 +780,18 @@ export function App() {
             settings={settings}
             onAddCards={handleAddCards}
             onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
-            onGoStudy={() => setActiveTab('study')}
+            onGoStudy={() => setActiveTab('path')}
             onNotify={notify}
             onOpenSettings={() => setSettingsOpen(true)}
+          />
+        )}
+
+        {activeTab === 'achievements' && (
+          <AchievementsTab
+            cards={cards}
+            progress={progress}
+            streakCount={settings.streakCount}
+            todayReviews={todayReviewsCount}
           />
         )}
       </main>
@@ -718,7 +816,7 @@ export function App() {
           onUpdateSettings={handleUpdateSettings}
           onSignInGoogle={() => void handleGoogleSignIn()}
           onSignOutGoogle={() => void handleGoogleSignOut()}
-          onTestVoice={() => void handleSpeak('おはようございます。日本語の勉強を頑張りましょう。')}
+          onTestVoice={() => void handleSpeak('おはようございます。今日も一歩ずつ頑張りましょう。')}
           onImportCards={handleImportCards}
           onNotify={notify}
           onClose={() => setSettingsOpen(false)}

@@ -1,8 +1,9 @@
-import { Card, ExampleSentence, UserSettings } from '../types';
+import { Card, ExampleSentence, GeminiMaleVoice, UserSettings, XpProgressState } from '../types';
 
 const CARDS_STORAGE_KEY = 'yapon_anki_cards_v1';
 const SETTINGS_STORAGE_KEY = 'yapon_anki_settings_v1';
 const DELETED_TOMBSTONES_KEY = 'yapon_anki_deleted_cards_v1';
+const XP_PROGRESS_KEY = 'kotozen_progress_v1';
 const IDB_NAME = 'yapon_anki_db';
 const IDB_STORE = 'kv';
 const EXAMPLE_PREFIX = 'EX|';
@@ -16,18 +17,39 @@ export interface DeletionTombstone {
 
 export type DeletionTombstoneMap = Record<string, DeletionTombstone>;
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 
-const RETIRED_MODELS = new Set([
-  'gemini-2.5-flash-lite-preview-06-17',
-  'gemini-3-flash-preview',
-  'gemini-2.0-flash',
-  'gemini-1.5-flash',
+const VALID_VOICES = new Set<GeminiMaleVoice>([
+  'Charon',
+  'Orus',
+  'Fenrir',
+  'Iapetus',
+  'Kore',
+  'Sulafat',
 ]);
+
+export function normalizeVoice(voice?: string): GeminiMaleVoice {
+  if (voice && VALID_VOICES.has(voice as GeminiMaleVoice)) {
+    return voice as GeminiMaleVoice;
+  }
+  return 'Charon';
+}
+
+export function isDeprecatedGeminiModel(model?: string): boolean {
+  const clean = (model || '').trim().replace(/^models\//, '').toLowerCase();
+  if (!clean) return true;
+  return (
+    clean.startsWith('gemini-2.5-') ||
+    clean.startsWith('gemini-2.0-') ||
+    clean.startsWith('gemini-1.5-') ||
+    clean.startsWith('gemini-1.0-') ||
+    clean === 'gemini-3-flash-preview'
+  );
+}
 
 export function normalizeGeminiModel(model?: string): string {
   const clean = (model || '').trim().replace(/^models\//, '');
-  if (!clean || RETIRED_MODELS.has(clean)) {
+  if (!clean || isDeprecatedGeminiModel(clean)) {
     return DEFAULT_GEMINI_MODEL;
   }
   return clean;
@@ -40,11 +62,14 @@ export function normalizeGeminiModel(model?: string): string {
 export function encodeExamplesToStorage(examples: ExampleSentence[]): string[] {
   return examples
     .filter((ex) => ex && ex.ja.trim())
-    .map((ex) => `${EXAMPLE_PREFIX}${JSON.stringify({
-      ja: ex.ja.trim(),
-      reading: (ex.reading || '').trim(),
-      uz: (ex.uz || '').trim(),
-    })}`);
+    .map(
+      (ex) =>
+        `${EXAMPLE_PREFIX}${JSON.stringify({
+          ja: ex.ja.trim(),
+          reading: (ex.reading || '').trim(),
+          uz: (ex.uz || '').trim(),
+        })}`
+    );
 }
 
 /**
@@ -127,7 +152,10 @@ export function normalizeCard(raw: Card): Card {
     deck: String(raw.deck || 'Umumiy').trim() || 'Umumiy',
     status: raw.status === 'learning' || raw.status === 'mastered' ? raw.status : 'new',
     interval: Number.isFinite(Number(raw.interval)) ? Number(raw.interval) : 0,
-    easeFactor: Number.isFinite(Number(raw.easeFactor)) && Number(raw.easeFactor) >= 1.3 ? Number(raw.easeFactor) : 2.5,
+    easeFactor:
+      Number.isFinite(Number(raw.easeFactor)) && Number(raw.easeFactor) >= 1.3
+        ? Number(raw.easeFactor)
+        : 2.5,
     repetitions: Number.isFinite(Number(raw.repetitions)) ? Number(raw.repetitions) : 0,
     lapses: Number.isFinite(Number(raw.lapses)) ? Number(raw.lapses) : 0,
     nextReview: raw.nextReview || nowIso,
@@ -149,9 +177,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   autoPlay: true,
   showReading: true,
   theme: 'dark',
-  humorEnabled: false,
-  dailyGoalEnabled: false,
-  dailyGoal: 150,
+  humorEnabled: true,
+  dailyGoalEnabled: true,
+  dailyGoal: 20,
   testDirection: 'both',
   streakCount: 0,
   lastStudyDate: '',
@@ -199,7 +227,6 @@ function openIdb(): Promise<IDBDatabase | null> {
 let idbWriteChain: Promise<void> = Promise.resolve();
 
 function writeIdb<T>(key: string, value: T): Promise<void> {
-  // Serialize IDB writes so rapid sequential saves (e.g. delete immediately after add) never resolve out of order.
   idbWriteChain = idbWriteChain
     .catch(() => undefined)
     .then(async () => {
@@ -374,7 +401,8 @@ export function loadSettingsSync(): UserSettings {
       ...DEFAULT_SETTINGS,
       ...parsed,
       geminiModel: normalizeGeminiModel(parsed.geminiModel),
-      dailyGoal: typeof parsed.dailyGoal === 'number' && parsed.dailyGoal > 0 ? parsed.dailyGoal : 150,
+      ttsVoice: normalizeVoice(parsed.ttsVoice),
+      dailyGoal: typeof parsed.dailyGoal === 'number' && parsed.dailyGoal > 0 ? parsed.dailyGoal : 20,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -388,6 +416,80 @@ export function saveSettingsLocal(settings: UserSettings): void {
     // ignore quota errors
   }
   void writeIdb(SETTINGS_STORAGE_KEY, settings);
+}
+
+export function createDefaultProgress(seedCards: Card[] = [], seedStreak = 0): XpProgressState {
+  const learnedOrMore = seedCards.filter((c) => c.status !== 'new').length;
+  const mastered = seedCards.filter((c) => c.status === 'mastered' || c.interval >= 14).length;
+  const baselineXp = learnedOrMore * 10 + mastered * 25 + seedStreak * 20;
+  return {
+    totalXp: baselineXp,
+    dailyXp: 0,
+    lastActivityDate: '',
+    learnedToday: 0,
+    bestComboToday: 0,
+    bestComboAllTime: 0,
+    lessonsCompleted: Math.floor(learnedOrMore / 6),
+    sketchPractices: 0,
+    completedStageKeys: [],
+    claimedQuestKeys: [],
+    unlockedBadges: [],
+    freePathMode: false,
+  };
+}
+
+function normalizeProgress(raw: Partial<XpProgressState> | null): XpProgressState {
+  const base = createDefaultProgress();
+  if (!raw) return base;
+  const today = getTodayDateString();
+  const isToday = raw.lastActivityDate === today;
+  return {
+    totalXp: Math.max(0, Number(raw.totalXp) || 0),
+    dailyXp: isToday ? Math.max(0, Number(raw.dailyXp) || 0) : 0,
+    lastActivityDate: typeof raw.lastActivityDate === 'string' ? raw.lastActivityDate : '',
+    learnedToday: isToday ? Math.max(0, Number(raw.learnedToday) || 0) : 0,
+    bestComboToday: isToday ? Math.max(0, Number(raw.bestComboToday) || 0) : 0,
+    bestComboAllTime: Math.max(0, Number(raw.bestComboAllTime) || 0),
+    lessonsCompleted: Math.max(0, Number(raw.lessonsCompleted) || 0),
+    sketchPractices: Math.max(0, Number(raw.sketchPractices) || 0),
+    completedStageKeys: Array.isArray(raw.completedStageKeys) ? raw.completedStageKeys : [],
+    claimedQuestKeys: Array.isArray(raw.claimedQuestKeys) ? raw.claimedQuestKeys : [],
+    unlockedBadges: Array.isArray(raw.unlockedBadges) ? raw.unlockedBadges : [],
+    freePathMode: Boolean(raw.freePathMode),
+  };
+}
+
+export function loadProgressSync(seedCards: Card[] = [], seedStreak = 0): XpProgressState {
+  try {
+    const raw = localStorage.getItem(XP_PROGRESS_KEY);
+    if (!raw) return createDefaultProgress(seedCards, seedStreak);
+    return normalizeProgress(JSON.parse(raw) as Partial<XpProgressState>);
+  } catch {
+    return createDefaultProgress(seedCards, seedStreak);
+  }
+}
+
+export async function loadProgressFallbackIdb(): Promise<XpProgressState | null> {
+  const idb = await readIdb<Partial<XpProgressState>>(XP_PROGRESS_KEY);
+  if (!idb) return null;
+  const norm = normalizeProgress(idb);
+  try {
+    if (!localStorage.getItem(XP_PROGRESS_KEY)) {
+      localStorage.setItem(XP_PROGRESS_KEY, JSON.stringify(norm));
+    }
+  } catch {
+    // ignore
+  }
+  return norm;
+}
+
+export function saveProgressLocal(progress: XpProgressState): void {
+  try {
+    localStorage.setItem(XP_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    // ignore
+  }
+  void writeIdb(XP_PROGRESS_KEY, progress);
 }
 
 /**
@@ -463,8 +565,7 @@ export function updateStreakOnReview(settings: UserSettings): UserSettings {
   const d = String(yesterdayDate.getDate()).padStart(2, '0');
   const yesterday = `${y}-${m}-${d}`;
 
-  const nextStreak =
-    settings.lastStudyDate === yesterday ? settings.streakCount + 1 : 1;
+  const nextStreak = settings.lastStudyDate === yesterday ? settings.streakCount + 1 : 1;
 
   return {
     ...settings,

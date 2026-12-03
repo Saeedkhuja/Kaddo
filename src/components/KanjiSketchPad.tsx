@@ -3,12 +3,18 @@ import { Eraser, Undo2 } from 'lucide-react';
 
 interface KanjiSketchPadProps {
   onSnapshotChange?: (dataUrl: string | null) => void;
+  onFirstStroke?: () => void;
   resetTrigger?: string;
 }
 
-export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPadProps) {
+export function KanjiSketchPad({
+  onSnapshotChange,
+  onFirstStroke,
+  resetTrigger,
+}: KanjiSketchPadProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const isDrawingRef = useRef(false);
+  const strokeLoggedRef = useRef(false);
   const historyRef = useRef<ImageData[]>([]);
   const [hasStrokes, setHasStrokes] = useState(false);
 
@@ -28,6 +34,7 @@ export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPa
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, w, h);
     historyRef.current = [];
+    strokeLoggedRef.current = false;
     setHasStrokes(false);
     onSnapshotChange?.(null);
   };
@@ -47,9 +54,9 @@ export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPa
 
   const getStrokeColor = () => {
     if (document.documentElement.classList.contains('dark')) {
-      return '#f5f5f7';
+      return '#EDF1EC';
     }
-    return '#1d1d1f';
+    return '#1E241E';
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -91,6 +98,10 @@ export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPa
     e.stopPropagation();
     isDrawingRef.current = false;
     setHasStrokes(true);
+    if (!strokeLoggedRef.current) {
+      strokeLoggedRef.current = true;
+      onFirstStroke?.();
+    }
     if (canvasRef.current) {
       onSnapshotChange?.(canvasRef.current.toDataURL('image/png'));
     }
@@ -120,16 +131,16 @@ export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPa
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className="rounded-2xl bg-[#f2f2f7] dark:bg-[#13161d] border border-black/8 dark:border-white/10 p-3 space-y-2"
+      className="rounded-2xl bg-[#EDE9DF]/70 dark:bg-[#101613] border border-black/[0.08] dark:border-white/[0.09] p-3 space-y-2"
     >
-      <div className="flex items-center justify-between text-[11px] font-medium text-[#6e6e73] dark:text-[#9898a6]">
-        <span>Qo‘lda chizib mashq qiling</span>
+      <div className="flex items-center justify-between text-[11px] font-medium text-[#5E675D] dark:text-[#95A399]">
+        <span>Xattotlik taxtasi — qo‘lda chizing</span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={handleUndo}
             disabled={!hasStrokes}
-            className="px-2 py-1 rounded-lg bg-white dark:bg-[#1e222b] border border-black/8 dark:border-white/10 disabled:opacity-40 inline-flex items-center gap-1 hover:text-[#007aff] dark:hover:text-[#409cff]"
+            className="px-2 py-1 rounded-lg bg-[#FFFDF9] dark:bg-[#1E2723] border border-black/[0.08] dark:border-white/10 disabled:opacity-40 inline-flex items-center gap-1 hover:text-[#2F6F4E] dark:hover:text-[#52B788]"
           >
             <Undo2 className="w-3 h-3" />
             Bekor
@@ -138,7 +149,7 @@ export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPa
             type="button"
             onClick={handleClear}
             disabled={!hasStrokes}
-            className="px-2 py-1 rounded-lg bg-white dark:bg-[#1e222b] border border-black/8 dark:border-white/10 disabled:opacity-40 inline-flex items-center gap-1 hover:text-[#ff453a]"
+            className="px-2 py-1 rounded-lg bg-[#FFFDF9] dark:bg-[#1E2723] border border-black/[0.08] dark:border-white/10 disabled:opacity-40 inline-flex items-center gap-1 hover:text-[#c93b32]"
           >
             <Eraser className="w-3 h-3" />
             Tozalash
@@ -146,13 +157,13 @@ export function KanjiSketchPad({ onSnapshotChange, resetTrigger }: KanjiSketchPa
         </div>
       </div>
 
-      <div className="relative w-full h-[185px] rounded-xl bg-white dark:bg-[#181b22] border border-dashed border-black/15 dark:border-white/15 overflow-hidden touch-none">
+      <div className="relative w-full h-[180px] rounded-xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-dashed border-black/15 dark:border-white/15 overflow-hidden touch-none">
         {/* Kanji Practice Quadrant Guides */}
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="w-full h-px border-t border-dashed border-black/8 dark:border-white/8" />
+          <div className="w-full h-px border-t border-dashed border-black/[0.08] dark:border-white/[0.08]" />
         </div>
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="h-full w-px border-l border-dashed border-black/8 dark:border-white/8" />
+          <div className="h-full w-px border-l border-dashed border-black/[0.08] dark:border-white/[0.08]" />
         </div>
 
         <canvas
