@@ -3,7 +3,7 @@ import {
   executeVocabularyBatch,
   resolveServerGeminiConfig,
 } from '../src/lib/geminiServerCore.ts';
-import { classifyGeminiError } from '../src/lib/geminiErrors.ts';
+import { classifyGeminiError, sanitizeErrorDetail } from '../src/lib/geminiErrors.ts';
 
 async function readJsonBody(req: IncomingMessage & { body?: unknown }): Promise<Record<string, unknown>> {
   if (req.body && typeof req.body === 'object') {
@@ -121,6 +121,13 @@ export async function handleGenerateVocabularyNodeRequest(
     });
   } catch (err) {
     const info = classifyGeminiError(err, cfg.model);
+    const rawMsg = err instanceof Error ? err.message : String(err || '');
+    console.error('[api/generate-vocabulary] batch failed:', {
+      model: cfg.model,
+      errorCode: info.code,
+      status: info.status,
+      detail: sanitizeErrorDetail(rawMsg),
+    });
     sendJson(res, 200, {
       ok: false,
       errorCode: info.code,

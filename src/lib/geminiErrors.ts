@@ -1,6 +1,7 @@
 export type GeminiErrorCode =
   | 'missing_server_config'
   | 'invalid_api_key'
+  | 'free_tier_verification_required'
   | 'model_not_found'
   | 'billing_required'
   | 'rate_limit'
@@ -37,6 +38,16 @@ export class GeminiClassifiedError extends Error {
   }
 }
 
+export function sanitizeErrorDetail(raw: string, maxLen = 240): string {
+  const cleaned = String(raw || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned;
+}
+
 export function extractErrorStatus(err: unknown): number | null {
   if (!err || typeof err !== 'object') return null;
   const obj = err as { status?: unknown; statusCode?: unknown; message?: unknown };
@@ -64,6 +75,8 @@ export function classifyGeminiError(
   const status = extractErrorStatus(err);
   const rawMessage = err instanceof Error ? err.message : String(err || '');
   const lower = rawMessage.toLowerCase();
+  const safeDetail = sanitizeErrorDetail(rawMessage);
+  const detailSuffix = safeDetail ? ` (${status ? `HTTP ${status}: ` : ''}${safeDetail})` : '';
 
   if (lower.includes('missing_server_config') || lower.includes('gemini_api_key sozlanmagan')) {
     return {
@@ -106,19 +119,21 @@ export function classifyGeminiError(
     };
   }
 
+  // Google AI Studio Free Tier project/account QR verification (403) contains "aistudio.google.com/billing"
+  // in its text — detect verification BEFORE checking billing keywords!
   if (
-    lower.includes('billing') ||
-    lower.includes('payment') ||
-    status === 402 ||
-    (status === 403 && lower.includes('bill'))
+    lower.includes('free_tier_verification_required') ||
+    lower.includes('must be verified') ||
+    lower.includes('aistudio.google.com/verify') ||
+    lower.includes('account verification required') ||
+    lower.includes('verify your account')
   ) {
     return {
-      code: 'billing_required',
-      message:
-        'Billing kerak: ushbu Google AI Studio loyihasi yoki model uchun to‘lov hisobi (billing) talab qilinadi.',
+      code: 'free_tier_verification_required',
+      message: `Google AI Studio loyihasini telefon (QR-kod) orqali tasdiqlash kerak (karta/billing ulash shart emas): https://aistudio.google.com/projects — "Verify project" tugmasini bosing.${detailSuffix}`,
       retryable: false,
       isRateLimit: false,
-      status,
+      status: status ?? 403,
     };
   }
 
@@ -132,19 +147,41 @@ export function classifyGeminiError(
     const label = modelName ? ` (${modelName})` : '';
     return {
       code: 'model_not_found',
-      message: `Model topilmadi${label}: ushbu Google AI Studio loyihasida mavjud emas yoki GEMINI_MODEL nomi noto‘g‘ri.`,
+      message: `Model topilmadi${label}: ushbu Google AI Studio loyihasida mavjud emas yoki GEMINI_MODEL nomi noto‘g‘ri.${detailSuffix}`,
       retryable: false,
       isRateLimit: false,
       status,
     };
   }
 
+  // Zero free-tier quota (limit: 0) means the selected model has no free quota on this project/tier
+  const hasZeroQuotaLimit =
+    lower.includes('limit: 0') ||
+    lower.includes('"quota_limit_value":"0"') ||
+    lower.includes('"quota_limit_value": "0"') ||
+    lower.includes('free_tier_requests, limit: 0');
+  if (
+    hasZeroQuotaLimit &&
+    (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota'))
+  ) {
+    const label = modelName || 'tanlangan model';
+    return {
+      code: 'billing_required',
+      message: `Billing yoki boshqa model kerak: "${label}" uchun joriy loyihada Free Tier kvotasi 0 (limit: 0).${detailSuffix}`,
+      retryable: false,
+      isRateLimit: false,
+      status: status ?? 429,
+    };
+  }
+
+  // Check daily/RPM 429 rate-limit errors BEFORE generic "billing" keyword because Google's
+  // standard 429 text always says "please check your plan and billing details".
   if (
     lower.includes('per_day') ||
     lower.includes('per day') ||
-    lower.includes('daily') ||
-    lower.includes('rpd') ||
-    lower.includes('daily quota')
+    lower.includes('requestsperday') ||
+    lower.includes('daily quota') ||
+    lower.includes('rpd')
   ) {
     return {
       code: 'daily_quota_exhausted',
@@ -160,7 +197,7 @@ export function classifyGeminiError(
     lower.includes('resource_exhausted') ||
     lower.includes('resource exhausted') ||
     lower.includes('rate limit') ||
-    lower.includes('quota')
+    lower.includes('quota exceeded')
   ) {
     return {
       code: 'rate_limit',
@@ -168,6 +205,25 @@ export function classifyGeminiError(
       retryable: true,
       isRateLimit: true,
       status: status ?? 429,
+    };
+  }
+
+  if (
+    status === 402 ||
+    lower.includes('billing account') ||
+    lower.includes('billing is not enabled') ||
+    lower.includes('enable billing') ||
+    lower.includes('set up billing') ||
+    lower.includes('prepay') ||
+    lower.includes('payment') ||
+    (lower.includes('billing') && !lower.includes('billing details'))
+  ) {
+    return {
+      code: 'billing_required',
+      message: `Billing kerak: ushbu Google AI Studio loyihasi yoki model uchun to‘lov hisobi (billing) talab qilinadi.${detailSuffix}`,
+      retryable: false,
+      isRateLimit: false,
+      status,
     };
   }
 
@@ -232,7 +288,7 @@ export function classifyGeminiError(
   if (lower.includes('supabase') || lower.includes('pgrst') || lower.includes('postgres')) {
     return {
       code: 'supabase_save_error',
-      message: `Supabase saqlash xatosi: ${rawMessage}`,
+      message: `Supabase saqlash xatosi: ${safeDetail}`,
       retryable: false,
       isRateLimit: false,
       status,
@@ -242,7 +298,7 @@ export function classifyGeminiError(
   if (status === 403) {
     return {
       code: 'invalid_api_key',
-      message: 'API key noto‘g‘ri yoki ruxsat berilmadi (403).',
+      message: `API key yoki loyihaga ruxsat berilmadi (HTTP 403).${detailSuffix}`,
       retryable: false,
       isRateLimit: false,
       status,
@@ -251,7 +307,7 @@ export function classifyGeminiError(
 
   return {
     code: 'unknown',
-    message: rawMessage || 'Kutilmagan API xatoligi yuz berdi.',
+    message: safeDetail || 'Kutilmagan API xatoligi yuz berdi.',
     retryable: false,
     isRateLimit: false,
     status,

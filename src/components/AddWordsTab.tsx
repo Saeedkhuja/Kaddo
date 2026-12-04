@@ -134,6 +134,7 @@ export function AddWordsTab({
   >({});
 
   // Double-click / concurrent execution guard
+  const isStartingRef = useRef(false);
   const isImportingRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
 
@@ -364,13 +365,16 @@ export function AddWordsTab({
 
   // Step 4: Start Import Button (only runs on user click!)
   const handleStartImport = async () => {
-    if (isImportingRef.current || isImporting) return;
+    if (isStartingRef.current || isImportingRef.current || isImporting) return;
 
     const parsed = parsedPreview || parseVocabularyInput(rawInput);
     if (parsed.words.length === 0) {
       onNotify('error', 'Kamida bitta yaponcha so‘z kiriting.');
       return;
     }
+
+    isStartingRef.current = true;
+    setIsImporting(true);
     setParsedPreview(parsed);
 
     const nowIso = new Date().toISOString();
@@ -419,14 +423,15 @@ export function AddWordsTab({
         await upsertCloudImport(user, newImportRecord);
         await upsertCloudImportBatches(user, newBatches);
       }
+      await executeImportRun(newImportRecord, newBatches, deckOverride.trim() || undefined);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Supabase saqlash xatosi';
       setImportError(msg);
       onNotify('error', msg);
-      return;
+      setIsImporting(false);
+    } finally {
+      isStartingRef.current = false;
     }
-
-    await executeImportRun(newImportRecord, newBatches, deckOverride.trim() || undefined);
   };
 
   // Step 7: Resume ONLY pending, failed, or rate_limited batches (NEVER completed batches!)

@@ -394,6 +394,45 @@ test('9. Specific error classifications & GEMINI_MODEL env handling', () => {
 
   const jsonErr = classifyGeminiError(new Error('invalid_json'));
   assert.equal(jsonErr.code, 'invalid_json');
+
+  // Google 403 Free Tier Verification error includes aistudio.google.com/billing — must NOT be misclassified as billing_required
+  const verifyErr = classifyGeminiError(
+    Object.assign(
+      new Error(
+        'Project 123 must be verified before it can use the Gemini API Free tier. Verify at https://aistudio.google.com/verify?project=123 or set up billing at https://aistudio.google.com/billing. FREE_TIER_VERIFICATION_REQUIRED'
+      ),
+      { status: 403 }
+    ),
+    'gemini-4-hydrogen'
+  );
+  assert.equal(verifyErr.code, 'free_tier_verification_required');
+
+  // Google 429 RESOURCE_EXHAUSTED includes "please check your plan and billing details" — must stay rate_limit
+  const quotaRateErr = classifyGeminiError(
+    Object.assign(
+      new Error(
+        'RESOURCE_EXHAUSTED: You exceeded your current quota, please check your plan and billing details.'
+      ),
+      { status: 429 }
+    ),
+    'gemini-4-hydrogen'
+  );
+  assert.equal(quotaRateErr.code, 'rate_limit');
+  assert.equal(quotaRateErr.retryable, true);
+
+  // Google 429 with limit: 0 is non-retryable billing/quota 0 error and strips any leaked key
+  const zeroQuotaErr = classifyGeminiError(
+    Object.assign(
+      new Error(
+        'Quota exceeded for metric free_tier_requests, limit: 0 (key=AIzaSySecret1234567890)'
+      ),
+      { status: 429 }
+    ),
+    'gemini-4-hydrogen'
+  );
+  assert.equal(zeroQuotaErr.code, 'billing_required');
+  assert.equal(zeroQuotaErr.retryable, false);
+  assert.equal(zeroQuotaErr.message.includes('AIzaSy'), false);
 });
 
 import { handleGenerateVocabularyNodeRequest } from '../api/generate-vocabulary.ts';

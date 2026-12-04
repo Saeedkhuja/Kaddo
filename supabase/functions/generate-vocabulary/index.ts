@@ -117,8 +117,21 @@ function deterministicUuid(seed: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${p3}-${p4}-${hex.slice(20, 32)}`;
 }
 
+function sanitizeDetail(raw: string, maxLen = 240): string {
+  const cleaned = String(raw || '')
+    .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned;
+}
+
 function classifyError(status: number | null, rawText: string, modelName: string) {
   const lower = rawText.toLowerCase();
+  const safeDetail = sanitizeDetail(rawText);
+  const detailSuffix = safeDetail ? ` (${status ? `HTTP ${status}: ` : ''}${safeDetail})` : '';
+
   if (
     lower.includes('api key not valid') ||
     lower.includes('api_key_invalid') ||
@@ -132,10 +145,16 @@ function classifyError(status: number | null, rawText: string, modelName: string
       rateLimited: false,
     };
   }
-  if (lower.includes('billing') || lower.includes('payment') || status === 402) {
+  if (
+    lower.includes('free_tier_verification_required') ||
+    lower.includes('must be verified') ||
+    lower.includes('aistudio.google.com/verify') ||
+    lower.includes('account verification required') ||
+    lower.includes('verify your account')
+  ) {
     return {
-      code: 'billing_required',
-      message: 'Billing kerak: ushbu Google AI Studio loyihasi uchun billing yoqilishi zarur.',
+      code: 'free_tier_verification_required',
+      message: `Google AI Studio loyihasini telefon (QR-kod) orqali tasdiqlash kerak (karta/billing shart emas): https://aistudio.google.com/projects${detailSuffix}`,
       retryable: false,
       rateLimited: false,
     };
@@ -143,11 +162,26 @@ function classifyError(status: number | null, rawText: string, modelName: string
   if (
     status === 404 ||
     lower.includes('model not found') ||
-    lower.includes('is not found for api version')
+    lower.includes('is not found for api version') ||
+    lower.includes('not supported for') ||
+    (status === 403 && lower.includes('model'))
   ) {
     return {
       code: 'model_not_found',
-      message: `Model topilmadi (${modelName}): ushbu Google AI Studio loyihasida mavjud emas.`,
+      message: `Model topilmadi (${modelName}): ushbu Google AI Studio loyihasida mavjud emas.${detailSuffix}`,
+      retryable: false,
+      rateLimited: false,
+    };
+  }
+  const hasZeroQuotaLimit =
+    lower.includes('limit: 0') ||
+    lower.includes('"quota_limit_value":"0"') ||
+    lower.includes('"quota_limit_value": "0"') ||
+    (lower.includes('free_tier_requests') && lower.includes('limit: 0'));
+  if (hasZeroQuotaLimit && (status === 429 || lower.includes('resource_exhausted') || lower.includes('quota'))) {
+    return {
+      code: 'billing_required',
+      message: `Billing yoki boshqa model kerak: "${modelName}" uchun Free Tier kvotasi 0 (limit: 0).${detailSuffix}`,
       retryable: false,
       rateLimited: false,
     };
@@ -155,7 +189,8 @@ function classifyError(status: number | null, rawText: string, modelName: string
   if (
     lower.includes('per_day') ||
     lower.includes('per day') ||
-    lower.includes('daily') ||
+    lower.includes('requestsperday') ||
+    lower.includes('daily quota') ||
     lower.includes('rpd')
   ) {
     return {
@@ -165,12 +200,29 @@ function classifyError(status: number | null, rawText: string, modelName: string
       rateLimited: true,
     };
   }
-  if (status === 429 || lower.includes('resource_exhausted') || lower.includes('rate limit')) {
+  if (status === 429 || lower.includes('resource_exhausted') || lower.includes('rate limit') || lower.includes('quota exceeded')) {
     return {
       code: 'rate_limit',
       message: 'API limiti yetdi, keyinroq davom ettirish mumkin',
       retryable: true,
       rateLimited: true,
+    };
+  }
+  if (
+    status === 402 ||
+    lower.includes('billing account') ||
+    lower.includes('billing is not enabled') ||
+    lower.includes('enable billing') ||
+    lower.includes('set up billing') ||
+    lower.includes('prepay') ||
+    lower.includes('payment') ||
+    (lower.includes('billing') && !lower.includes('billing details'))
+  ) {
+    return {
+      code: 'billing_required',
+      message: `Billing kerak: ushbu Google AI Studio loyihasi uchun to‘lov hisobi (billing) talab qilinadi.${detailSuffix}`,
+      retryable: false,
+      rateLimited: false,
     };
   }
   if (lower.includes('invalid_json')) {
@@ -199,7 +251,7 @@ function classifyError(status: number | null, rawText: string, modelName: string
   }
   return {
     code: 'unknown',
-    message: rawText || 'Kutilmagan server xatoligi.',
+    message: safeDetail || 'Kutilmagan server xatoligi.',
     retryable: false,
     rateLimited: false,
   };
@@ -478,6 +530,12 @@ Deno.serve(async (req: Request) => {
         const errText = await res.text().catch(() => '');
         const info = classifyError(res.status, errText, model);
         lastErrorInfo = info;
+        console.error('[edge/generate-vocabulary] upstream error:', {
+          model,
+          status: res.status,
+          code: info.code,
+          detail: sanitizeDetail(errText),
+        });
         if (info.retryable && attempts <= RETRY_DELAYS_MS.length) {
           await sleep(RETRY_DELAYS_MS[attempts - 1]);
           continue;

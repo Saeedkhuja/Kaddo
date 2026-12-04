@@ -235,9 +235,10 @@ export async function runImportBatches({
           break;
         }
 
-        // Fatal config / auth / model error stops remaining batches immediately
+        // Fatal config / auth / model / verification error stops remaining batches immediately
         if (
           response.errorCode === 'invalid_api_key' ||
+          response.errorCode === 'free_tier_verification_required' ||
           response.errorCode === 'model_not_found' ||
           response.errorCode === 'billing_required' ||
           response.errorCode === 'missing_server_config'
