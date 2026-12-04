@@ -29,7 +29,6 @@ import {
   loadSettingsSync,
   mergeCards,
   normalizeCard,
-  normalizeGeminiModel,
   normalizeVoice,
   pruneConfirmedTombstones,
   requestPersistentStorage,
@@ -263,9 +262,7 @@ export function App() {
               ? {
                   ...localSettings,
                   ...cloudSettings,
-                  geminiModel: normalizeGeminiModel(cloudSettings.geminiModel),
                   ttsVoice: normalizeVoice(cloudSettings.ttsVoice),
-                  geminiApiKey: cloudSettings.geminiApiKey || localSettings.geminiApiKey,
                 }
               : localSettings;
           resolvedStreak = mergedSettings.streakCount;
@@ -660,7 +657,6 @@ export function App() {
       try {
         await speakJapanese({
           text,
-          apiKey: cur.geminiApiKey,
           ttsMode: cur.ttsMode,
           geminiVoice: cur.ttsVoice,
           deviceVoice: cur.ttsDeviceVoice,
@@ -766,7 +762,6 @@ export function App() {
             onQuickAddPack={handleQuickAddPack}
             onGoAdd={() => setActiveTab('add')}
             onOpenSettings={() => setSettingsOpen(true)}
-            onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
             onNotify={notify}
             hasGoogleUser={Boolean(user)}
             onGoogleSignIn={() => void handleGoogleSignIn()}
@@ -777,9 +772,8 @@ export function App() {
           <AddWordsTab
             existingCards={cards}
             existingDecks={existingDecks}
-            settings={settings}
+            user={user}
             onAddCards={handleAddCards}
-            onModelResolved={(model) => handleUpdateSettings({ geminiModel: model })}
             onGoStudy={() => setActiveTab('path')}
             onNotify={notify}
             onOpenSettings={() => setSettingsOpen(true)}

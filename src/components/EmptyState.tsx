@@ -128,7 +128,7 @@ export function EmptyState({
             Gemini AI & Gibrid Yapon ovozi
           </div>
           <p className="text-xs text-[#5E675D] dark:text-[#95A399] leading-relaxed">
-            Sozlamalarda Gemini API kalitingizni kiriting — tezkor AI lug‘at va jonli talaffuz ishlaydi.
+            Gemini AI va gibrid ovoz server/Supabase Edge Function orqali xavfsiz ishlaydi.
           </p>
         </button>
       </div>

@@ -1,9 +1,22 @@
-import { Card, ExampleSentence, GeminiMaleVoice, UserSettings, XpProgressState } from '../types';
+import {
+  Card,
+  ExampleSentence,
+  GeminiMaleVoice,
+  ImportBatchRecord,
+  ImportRecord,
+  StudyCardRecord,
+  UserSettings,
+  VocabularyItem,
+  XpProgressState,
+} from '../types';
 
 const CARDS_STORAGE_KEY = 'yapon_anki_cards_v1';
 const SETTINGS_STORAGE_KEY = 'yapon_anki_settings_v1';
 const DELETED_TOMBSTONES_KEY = 'yapon_anki_deleted_cards_v1';
 const XP_PROGRESS_KEY = 'kotozen_progress_v1';
+const ACTIVE_IMPORT_KEY = 'kotozen_active_import_v1';
+const VOCABULARY_KEY = 'kotozen_vocabulary_v1';
+const STUDY_CARDS_KEY = 'kotozen_study_cards_v1';
 const IDB_NAME = 'yapon_anki_db';
 const IDB_STORE = 'kv';
 const EXAMPLE_PREFIX = 'EX|';
@@ -17,7 +30,11 @@ export interface DeletionTombstone {
 
 export type DeletionTombstoneMap = Record<string, DeletionTombstone>;
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+export interface StoredImportSession {
+  importRecord: ImportRecord;
+  batches: ImportBatchRecord[];
+  failedWords?: Array<{ word: string; reason: string }>;
+}
 
 const VALID_VOICES = new Set<GeminiMaleVoice>([
   'Charon',
@@ -35,30 +52,6 @@ export function normalizeVoice(voice?: string): GeminiMaleVoice {
   return 'Charon';
 }
 
-export function isDeprecatedGeminiModel(model?: string): boolean {
-  const clean = (model || '').trim().replace(/^models\//, '').toLowerCase();
-  if (!clean) return true;
-  return (
-    clean.startsWith('gemini-2.5-') ||
-    clean.startsWith('gemini-2.0-') ||
-    clean.startsWith('gemini-1.5-') ||
-    clean.startsWith('gemini-1.0-') ||
-    clean === 'gemini-3-flash-preview'
-  );
-}
-
-export function normalizeGeminiModel(model?: string): string {
-  const clean = (model || '').trim().replace(/^models\//, '');
-  if (!clean || isDeprecatedGeminiModel(clean)) {
-    return DEFAULT_GEMINI_MODEL;
-  }
-  return clean;
-}
-
-/**
- * Encodes structured natural ExampleSentence entries into string[] so existing
- * Supabase `compounds jsonb` column stores them with zero schema migration.
- */
 export function encodeExamplesToStorage(examples: ExampleSentence[]): string[] {
   return examples
     .filter((ex) => ex && ex.ja.trim())
@@ -72,10 +65,6 @@ export function encodeExamplesToStorage(examples: ExampleSentence[]): string[] {
     );
 }
 
-/**
- * Extracts structured natural ExampleSentence entries from a Card's `examples` or `compounds`.
- * Ignores legacy Jukugo strings (without EX| prefix) so Jukugo never clutters the UI.
- */
 export function getCardExamples(card: Pick<Card, 'examples' | 'compounds'>): ExampleSentence[] {
   if (Array.isArray(card.examples) && card.examples.length > 0) {
     return card.examples.filter((e) => e && e.ja?.trim());
@@ -106,10 +95,6 @@ export function isValidUuid(id: unknown): id is string {
   return typeof id === 'string' && UUID_REGEX.test(id.trim());
 }
 
-/**
- * Guarantees a valid Postgres UUID string. Preserves existing UUIDs (lowercased)
- * and deterministically hashes legacy non-UUID strings so merges stay stable.
- */
 export function ensureUuid(id?: unknown): string {
   if (isValidUuid(id)) return id.trim().toLowerCase();
   const raw = typeof id === 'string' ? id.trim() : '';
@@ -168,8 +153,6 @@ export function normalizeCard(raw: Card): Card {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  geminiApiKey: '',
-  geminiModel: DEFAULT_GEMINI_MODEL,
   ttsMode: 'auto',
   ttsVoice: 'Charon',
   ttsDeviceVoice: '',
@@ -186,6 +169,36 @@ export const DEFAULT_SETTINGS: UserSettings = {
   dailyReviews: 0,
   updatedAt: new Date(0).toISOString(),
 };
+
+function sanitizeSettingsObject(raw: Record<string, unknown>): UserSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    ttsMode:
+      raw.ttsMode === 'gemini' || raw.ttsMode === 'webspeech' || raw.ttsMode === 'auto'
+        ? raw.ttsMode
+        : DEFAULT_SETTINGS.ttsMode,
+    ttsVoice: normalizeVoice(typeof raw.ttsVoice === 'string' ? raw.ttsVoice : undefined),
+    ttsDeviceVoice: typeof raw.ttsDeviceVoice === 'string' ? raw.ttsDeviceVoice : '',
+    ttsSpeed: raw.ttsSpeed === 0.85 ? 0.85 : 1,
+    autoPlay: raw.autoPlay !== false,
+    showReading: raw.showReading !== false,
+    theme: raw.theme === 'light' ? 'light' : 'dark',
+    humorEnabled: Boolean(raw.humorEnabled ?? DEFAULT_SETTINGS.humorEnabled),
+    dailyGoalEnabled: Boolean(raw.dailyGoalEnabled ?? DEFAULT_SETTINGS.dailyGoalEnabled),
+    dailyGoal:
+      typeof raw.dailyGoal === 'number' && raw.dailyGoal > 0 ? raw.dailyGoal : 20,
+    testDirection:
+      raw.testDirection === 'kanji_to_meaning' ||
+      raw.testDirection === 'meaning_to_kanji' ||
+      raw.testDirection === 'both'
+        ? raw.testDirection
+        : 'both',
+    streakCount: Number(raw.streakCount) || 0,
+    lastStudyDate: typeof raw.lastStudyDate === 'string' ? raw.lastStudyDate : '',
+    dailyReviews: Number(raw.dailyReviews) || 0,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : DEFAULT_SETTINGS.updatedAt,
+  };
+}
 
 export function createUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -305,7 +318,7 @@ export function saveDeletedTombstones(tombstones: DeletionTombstoneMap): void {
   try {
     localStorage.setItem(DELETED_TOMBSTONES_KEY, JSON.stringify(tombstones));
   } catch {
-    // ignore quota errors
+    // ignore
   }
   void writeIdb(DELETED_TOMBSTONES_KEY, tombstones);
 }
@@ -376,7 +389,7 @@ export async function loadCardsFallbackIdb(): Promise<Card[]> {
     try {
       localStorage.setItem(CARDS_STORAGE_KEY, JSON.stringify(normalized));
     } catch {
-      // ignore quota errors
+      // ignore
     }
     return normalized;
   }
@@ -387,36 +400,108 @@ export function saveCardsLocal(cards: Card[]): void {
   try {
     localStorage.setItem(CARDS_STORAGE_KEY, JSON.stringify(cards));
   } catch {
-    // ignore quota errors
+    // ignore
   }
   void writeIdb(CARDS_STORAGE_KEY, cards);
 }
 
+/**
+ * Loads UserSettings while strictly scrubbing any legacy geminiApiKey from browser storage.
+ */
 export function loadSettingsSync(): UserSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<UserSettings>;
-    return {
-      ...DEFAULT_SETTINGS,
-      ...parsed,
-      geminiModel: normalizeGeminiModel(parsed.geminiModel),
-      ttsVoice: normalizeVoice(parsed.ttsVoice),
-      dailyGoal: typeof parsed.dailyGoal === 'number' && parsed.dailyGoal > 0 ? parsed.dailyGoal : 20,
-    };
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const clean = sanitizeSettingsObject(parsed);
+    if ('geminiApiKey' in parsed || 'geminiModel' in parsed) {
+      // Scrub legacy API key fields immediately
+      saveSettingsLocal(clean);
+    }
+    return clean;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
 export function saveSettingsLocal(settings: UserSettings): void {
+  const clean = sanitizeSettingsObject(settings as unknown as Record<string, unknown>);
   try {
-    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(clean));
   } catch {
-    // ignore quota errors
+    // ignore
   }
-  void writeIdb(SETTINGS_STORAGE_KEY, settings);
+  void writeIdb(SETTINGS_STORAGE_KEY, clean);
 }
+
+// ---------- Batch Import, Vocabulary & Study Cards Local Storage ----------
+
+export function loadActiveImportSessionSync(): StoredImportSession | null {
+  try {
+    const raw = localStorage.getItem(ACTIVE_IMPORT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredImportSession;
+    if (!parsed?.importRecord?.id || !Array.isArray(parsed.batches)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveImportSessionLocal(session: StoredImportSession | null): void {
+  try {
+    if (!session) {
+      localStorage.removeItem(ACTIVE_IMPORT_KEY);
+    } else {
+      localStorage.setItem(ACTIVE_IMPORT_KEY, JSON.stringify(session));
+    }
+  } catch {
+    // ignore
+  }
+  void writeIdb(ACTIVE_IMPORT_KEY, session);
+}
+
+export function loadVocabularyLocal(): VocabularyItem[] {
+  try {
+    const raw = localStorage.getItem(VOCABULARY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as VocabularyItem[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveVocabularyLocal(items: VocabularyItem[]): void {
+  try {
+    localStorage.setItem(VOCABULARY_KEY, JSON.stringify(items));
+  } catch {
+    // ignore
+  }
+  void writeIdb(VOCABULARY_KEY, items);
+}
+
+export function loadStudyCardsLocal(): StudyCardRecord[] {
+  try {
+    const raw = localStorage.getItem(STUDY_CARDS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as StudyCardRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveStudyCardsLocal(cards: StudyCardRecord[]): void {
+  try {
+    localStorage.setItem(STUDY_CARDS_KEY, JSON.stringify(cards));
+  } catch {
+    // ignore
+  }
+  void writeIdb(STUDY_CARDS_KEY, cards);
+}
+
+// ---------- XP Progress Persistence ----------
 
 export function createDefaultProgress(seedCards: Card[] = [], seedStreak = 0): XpProgressState {
   const learnedOrMore = seedCards.filter((c) => c.status !== 'new').length;
@@ -492,10 +577,6 @@ export function saveProgressLocal(progress: XpProgressState): void {
   void writeIdb(XP_PROGRESS_KEY, progress);
 }
 
-/**
- * Merges local and cloud cards by `id`, keeping whichever copy was updated most recently,
- * while strictly respecting local deletion tombstones so deleted cards never resurrect.
- */
 export function mergeCards(
   localCards: Card[],
   cloudCards: Card[],

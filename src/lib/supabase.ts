@@ -1,13 +1,20 @@
 import { createClient, SupabaseClient, User } from '@supabase/supabase-js';
-import { Card, UserSettings } from '../types';
 import {
-  DEFAULT_GEMINI_MODEL,
+  Card,
+  ImportBatchRecord,
+  ImportRecord,
+  KanjiPart,
+  StudyCardRecord,
+  UserSettings,
+  VocabularyItem,
+} from '../types';
+import { GeminiClassifiedError } from './geminiErrors';
+import {
   encodeExamplesToStorage,
   ensureUuid,
   getCardExamples,
   isValidUuid,
   normalizeCard,
-  normalizeGeminiModel,
   normalizeVoice,
 } from './storage';
 
@@ -34,7 +41,7 @@ export function getSupabaseConfig(): SupabaseRuntimeConfig | null {
       }
     }
   } catch {
-    // ignore storage errors
+    // ignore
   }
 
   return null;
@@ -105,7 +112,7 @@ export async function signOutGoogle(): Promise<void> {
   await client.auth.signOut();
 }
 
-// ---------- Cloud DB Mapping (100% compatible with existing supabase/schema.sql) ----------
+// ---------- Cloud DB Mapping (Cards & Settings — ZERO API keys stored!) ----------
 
 interface DbCardRow {
   id: string;
@@ -130,8 +137,6 @@ interface DbCardRow {
 
 interface DbSettingsRow {
   user_id: string;
-  gemini_api_key: string;
-  gemini_model: string;
   tts_mode: string;
   tts_voice: string;
   tts_device_voice: string;
@@ -271,8 +276,6 @@ export async function fetchCloudSettings(user: User): Promise<Partial<UserSettin
 
   const row = data as DbSettingsRow;
   return {
-    geminiApiKey: row.gemini_api_key || '',
-    geminiModel: normalizeGeminiModel(row.gemini_model || DEFAULT_GEMINI_MODEL),
     ttsMode: (row.tts_mode as UserSettings['ttsMode']) || 'auto',
     ttsVoice: normalizeVoice(row.tts_voice),
     ttsDeviceVoice: row.tts_device_voice || '',
@@ -293,8 +296,6 @@ export async function upsertCloudSettings(user: User, settings: UserSettings): P
 
   const row: DbSettingsRow = {
     user_id: user.id,
-    gemini_api_key: settings.geminiApiKey,
-    gemini_model: normalizeGeminiModel(settings.geminiModel),
     tts_mode: settings.ttsMode,
     tts_voice: settings.ttsVoice,
     tts_device_voice: settings.ttsDeviceVoice,
@@ -310,4 +311,236 @@ export async function upsertCloudSettings(user: User, settings: UserSettings): P
 
   const { error } = await client.from('user_settings').upsert(row, { onConflict: 'user_id' });
   if (error) throw error;
+}
+
+// ---------- Batch Vocabulary Import Tables (imports, import_batches, vocabulary, study_cards) ----------
+
+function wrapSupabaseSaveError(err: unknown): never {
+  const msg =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : 'Supabase saqlash xatosi';
+  throw new GeminiClassifiedError({
+    code: 'supabase_save_error',
+    message: `Supabase saqlash xatosi: ${msg}`,
+    retryable: false,
+    isRateLimit: false,
+    status: null,
+  });
+}
+
+export async function upsertCloudImport(user: User, rec: ImportRecord): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client) return;
+  const { error } = await client.from('imports').upsert(
+    {
+      id: ensureUuid(rec.id),
+      user_id: user.id,
+      lesson: rec.lesson,
+      raw_text: rec.rawText,
+      total_words: rec.totalWords,
+      completed_words: rec.completedWords,
+      status: rec.status,
+      created_at: rec.createdAt,
+      updated_at: rec.updatedAt,
+    },
+    { onConflict: 'id' }
+  );
+  if (error) wrapSupabaseSaveError(error);
+}
+
+export async function upsertCloudImportBatches(
+  user: User,
+  batches: ImportBatchRecord[]
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || batches.length === 0) return;
+  const rows = batches.map((b) => ({
+    id: ensureUuid(b.id),
+    import_id: ensureUuid(b.importId),
+    user_id: user.id,
+    batch_index: b.batchIndex,
+    words_json: b.words,
+    status: b.status,
+    attempts: b.attempts,
+    last_error: b.lastError || '',
+    next_retry_at: b.nextRetryAt,
+    created_at: b.createdAt,
+    updated_at: b.updatedAt,
+  }));
+  const { error } = await client
+    .from('import_batches')
+    .upsert(rows, { onConflict: 'import_id,batch_index' });
+  if (error) wrapSupabaseSaveError(error);
+}
+
+export async function upsertCloudVocabulary(
+  user: User,
+  items: VocabularyItem[]
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || items.length === 0) return;
+
+  const rows = items.map((v) => ({
+    id: ensureUuid(v.id),
+    user_id: user.id,
+    import_id: ensureUuid(v.importId),
+    lesson: v.lesson,
+    word: v.word,
+    kana: v.kana,
+    romaji: v.romaji,
+    meaning_uz: v.meaningUz,
+    kanji_parts_json: v.kanjiParts,
+    association_uz: v.associationUz,
+    example_japanese: v.exampleJapanese,
+    example_kana: v.exampleKana,
+    example_uz: v.exampleUz,
+    note: v.note || '',
+    confidence: v.confidence,
+    status: v.status,
+    created_at: v.createdAt,
+    updated_at: v.updatedAt,
+  }));
+
+  for (let i = 0; i < rows.length; i += 100) {
+    const chunk = rows.slice(i, i + 100);
+    const { error } = await client
+      .from('vocabulary')
+      .upsert(chunk, { onConflict: 'import_id,lesson,word' });
+    if (error) wrapSupabaseSaveError(error);
+  }
+}
+
+export async function upsertCloudStudyCards(
+  user: User,
+  studyCards: StudyCardRecord[]
+): Promise<void> {
+  const client = getSupabaseClient();
+  if (!client || studyCards.length === 0) return;
+
+  const rows = studyCards.map((sc) => ({
+    id: ensureUuid(sc.id),
+    user_id: user.id,
+    vocabulary_id: ensureUuid(sc.vocabularyId),
+    card_type: sc.cardType,
+    front_json: sc.frontJson,
+    back_json: sc.backJson,
+    attempts: sc.attempts,
+    correct_count: sc.correctCount,
+    wrong_count: sc.wrongCount,
+    next_review_at: sc.nextReviewAt,
+    last_reviewed_at: sc.lastReviewedAt,
+    created_at: sc.createdAt,
+  }));
+
+  for (let i = 0; i < rows.length; i += 100) {
+    const chunk = rows.slice(i, i + 100);
+    const { error } = await client
+      .from('study_cards')
+      .upsert(chunk, { onConflict: 'vocabulary_id,card_type' });
+    if (error) wrapSupabaseSaveError(error);
+  }
+}
+
+export async function fetchLatestCloudImportSession(user: User): Promise<{
+  importRecord: ImportRecord;
+  batches: ImportBatchRecord[];
+  vocabulary: VocabularyItem[];
+  studyCards: StudyCardRecord[];
+} | null> {
+  const client = getSupabaseClient();
+  if (!client) return null;
+
+  const { data: impRows, error: impErr } = await client
+    .from('imports')
+    .select('*')
+    .eq('user_id', user.id)
+    .order('created_at', { ascending: false })
+    .limit(1);
+
+  if (impErr || !impRows || impRows.length === 0) return null;
+  const imp = impRows[0] as Record<string, unknown>;
+  const importId = String(imp.id);
+
+  const [batchRes, vocabRes] = await Promise.all([
+    client
+      .from('import_batches')
+      .select('*')
+      .eq('import_id', importId)
+      .order('batch_index', { ascending: true }),
+    client.from('vocabulary').select('*').eq('import_id', importId),
+  ]);
+
+  if (batchRes.error) return null;
+
+  const batches: ImportBatchRecord[] = (batchRes.data || []).map((b: Record<string, unknown>) => ({
+    id: String(b.id),
+    importId: String(b.import_id),
+    batchIndex: Number(b.batch_index) || 0,
+    words: Array.isArray(b.words_json) ? (b.words_json as string[]) : [],
+    status: (b.status as ImportBatchRecord['status']) || 'pending',
+    attempts: Number(b.attempts) || 0,
+    lastError: String(b.last_error || ''),
+    nextRetryAt: b.next_retry_at ? String(b.next_retry_at) : null,
+    createdAt: String(b.created_at || new Date().toISOString()),
+    updatedAt: String(b.updated_at || new Date().toISOString()),
+  }));
+
+  const vocabulary: VocabularyItem[] = (vocabRes.data || []).map((v: Record<string, unknown>) => ({
+    id: String(v.id),
+    importId: String(v.import_id),
+    lesson: String(v.lesson || 'Umumiy'),
+    word: String(v.word || ''),
+    kana: String(v.kana || ''),
+    romaji: String(v.romaji || ''),
+    meaningUz: String(v.meaning_uz || ''),
+    kanjiParts: Array.isArray(v.kanji_parts_json) ? (v.kanji_parts_json as KanjiPart[]) : [],
+    associationUz: String(v.association_uz || ''),
+    exampleJapanese: String(v.example_japanese || ''),
+    exampleKana: String(v.example_kana || ''),
+    exampleUz: String(v.example_uz || ''),
+    note: String(v.note || ''),
+    confidence: Number(v.confidence) || 0.8,
+    status: (v.status as VocabularyItem['status']) || 'ready',
+    createdAt: String(v.created_at || new Date().toISOString()),
+    updatedAt: String(v.updated_at || new Date().toISOString()),
+  }));
+
+  const vocabIds = vocabulary.map((v) => v.id);
+  let studyCards: StudyCardRecord[] = [];
+  if (vocabIds.length > 0) {
+    const { data: scData } = await client
+      .from('study_cards')
+      .select('*')
+      .in('vocabulary_id', vocabIds);
+    studyCards = (scData || []).map((sc: Record<string, unknown>) => ({
+      id: String(sc.id),
+      vocabularyId: String(sc.vocabulary_id),
+      cardType: sc.card_type as StudyCardRecord['cardType'],
+      frontJson: (sc.front_json as Record<string, unknown>) || {},
+      backJson: (sc.back_json as Record<string, unknown>) || {},
+      attempts: Number(sc.attempts) || 0,
+      correctCount: Number(sc.correct_count) || 0,
+      wrongCount: Number(sc.wrong_count) || 0,
+      nextReviewAt: String(sc.next_review_at || new Date().toISOString()),
+      lastReviewedAt: sc.last_reviewed_at ? String(sc.last_reviewed_at) : null,
+      createdAt: String(sc.created_at || new Date().toISOString()),
+    }));
+  }
+
+  return {
+    importRecord: {
+      id: importId,
+      lesson: String(imp.lesson || 'Umumiy'),
+      rawText: String(imp.raw_text || ''),
+      totalWords: Number(imp.total_words) || 0,
+      completedWords: Number(imp.completed_words) || 0,
+      status: (imp.status as ImportRecord['status']) || 'pending',
+      createdAt: String(imp.created_at || new Date().toISOString()),
+      updatedAt: String(imp.updated_at || new Date().toISOString()),
+    },
+    batches,
+    vocabulary,
+    studyCards,
+  };
 }

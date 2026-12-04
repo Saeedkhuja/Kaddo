@@ -35,7 +35,6 @@ interface DictionaryTabProps {
   onQuickAddPack: (cards: Card[], title: string) => void;
   onGoAdd: () => void;
   onOpenSettings: () => void;
-  onModelResolved: (model: string) => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
   hasGoogleUser: boolean;
   onGoogleSignIn: () => void;
@@ -63,7 +62,6 @@ export function DictionaryTab({
   onQuickAddPack,
   onGoAdd,
   onOpenSettings,
-  onModelResolved,
   onNotify,
   hasGoogleUser,
   onGoogleSignIn,
@@ -129,12 +127,6 @@ export function DictionaryTab({
   );
 
   const handleRunAudit = async (onlyMissingExamples: boolean) => {
-    if (!settings.geminiApiKey.trim()) {
-      onNotify('error', 'Avval Sozlamalarda Gemini API kalitini kiriting.');
-      onOpenSettings();
-      return;
-    }
-
     const targets = onlyMissingExamples ? cardsWithoutNaturalExamples : filteredCards;
     if (targets.length === 0) {
       onNotify('info', 'Tekshirish uchun karta topilmadi.');
@@ -149,12 +141,9 @@ export function DictionaryTab({
     try {
       const fixedAll = await auditAndFixCardsWithGemini(
         targets,
-        settings.geminiApiKey,
-        settings.geminiModel,
         (batch) => onBulkUpdateCards(batch),
         (done, total) => setAuditProgress({ done, total }),
-        controller.signal,
-        onModelResolved
+        controller.signal
       );
       onNotify('success', `${fixedAll.length} ta karta AI tomonidan tekshirildi va yangilandi!`);
     } catch (err) {
@@ -612,13 +601,11 @@ export function DictionaryTab({
       {editingCard && (
         <EditCardModal
           card={editingCard}
-          settings={settings}
           onSave={(updated) => {
             onUpdateCard(updated);
             setEditingCard(null);
           }}
           onNotify={onNotify}
-          onModelResolved={onModelResolved}
           onClose={() => setEditingCard(null)}
         />
       )}

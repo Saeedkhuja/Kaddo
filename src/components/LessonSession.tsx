@@ -325,7 +325,6 @@ export function LessonSession({
 
     prefetchJapaneseAudio(
       upcomingTexts,
-      settings.geminiApiKey,
       settings.ttsMode,
       settings.ttsVoice
     );
@@ -335,7 +334,6 @@ export function LessonSession({
     activeLearnQueue,
     activeTestQueue,
     cardMap,
-    settings.geminiApiKey,
     settings.ttsMode,
     settings.ttsVoice,
   ]);

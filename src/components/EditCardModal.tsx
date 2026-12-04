@@ -2,23 +2,19 @@ import { useEffect, useState } from 'react';
 import { Loader2, Save, Sparkles, X } from 'lucide-react';
 import { generateSingleCardWithGemini } from '../lib/gemini';
 import { encodeExamplesToStorage, getCardExamples } from '../lib/storage';
-import { Card, ExampleSentence, UserSettings } from '../types';
+import { Card, ExampleSentence } from '../types';
 
 interface EditCardModalProps {
   card: Card;
-  settings: UserSettings;
   onSave: (updated: Card) => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
-  onModelResolved: (model: string) => void;
   onClose: () => void;
 }
 
 export function EditCardModal({
   card,
-  settings,
   onSave,
   onNotify,
-  onModelResolved,
   onClose,
 }: EditCardModalProps) {
   const initialExamples = getCardExamples(card);
@@ -45,18 +41,12 @@ export function EditCardModal({
 
   const handleAiRegenerate = async () => {
     if (!kanji.trim()) return;
-    if (!settings.geminiApiKey.trim()) {
-      onNotify('error', 'Avval Sozlamalarda Gemini API kalitini kiriting.');
-      return;
-    }
 
     setIsAiFixing(true);
     try {
       const fixed = await generateSingleCardWithGemini(
         kanji.trim(),
-        settings.geminiApiKey,
-        settings.geminiModel,
-        onModelResolved
+        deck.trim() || 'Umumiy'
       );
       setReading(fixed.reading);
       setMeaning(fixed.meaning);

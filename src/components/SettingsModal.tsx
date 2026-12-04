@@ -3,31 +3,28 @@ import { User } from '@supabase/supabase-js';
 import {
   ArrowLeftRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   Cloud,
   Copy,
   Download,
-  KeyRound,
   LogOut,
   RefreshCw,
+  ShieldCheck,
   Sparkles,
   Target,
   Upload,
   Volume2,
   X,
+  AlertCircle,
 } from 'lucide-react';
 import { copyToClipboard } from '../lib/clipboard';
-import {
-  AvailableModelInfo,
-  fetchAvailableGeminiModels,
-  RECOMMENDED_MODELS,
-} from '../lib/gemini';
+import { checkServerAiHealth, ServerAiHealthResult } from '../lib/gemini';
 import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
 import { GEMINI_STUDIO_VOICES, getJapaneseDeviceVoices } from '../lib/tts';
 import {
   Card,
   GeminiMaleVoice,
-  GeminiModel,
   SyncState,
   TestDirection,
   TtsMode,
@@ -65,12 +62,10 @@ export function SettingsModal({
   onNotify,
   onClose,
 }: SettingsModalProps) {
-  const [apiKey, setApiKey] = useState(settings.geminiApiKey);
-  const [availableModels, setAvailableModels] =
-    useState<AvailableModelInfo[]>(RECOMMENDED_MODELS);
-  const [isLoadingModels, setIsLoadingModels] = useState(false);
   const [deviceVoices, setDeviceVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [healthChecking, setHealthChecking] = useState(false);
+  const [serverHealth, setServerHealth] = useState<ServerAiHealthResult | null>(null);
 
   const existingCfg = getSupabaseConfig();
   const [sbUrl, setSbUrl] = useState(existingCfg?.url || '');
@@ -92,64 +87,26 @@ export function SettingsModal({
     };
   }, []);
 
-  const handleCloseModal = () => {
-    const trimmed = apiKey.trim();
-    if (trimmed !== settings.geminiApiKey) {
-      onUpdateSettings({ geminiApiKey: trimmed });
-    }
-    onClose();
-  };
-
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleCloseModal();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [onClose]);
 
-  const refreshModels = async (keyOverride?: string, showToast = true) => {
-    const k = (keyOverride ?? apiKey).trim();
-    if (!k) {
-      if (showToast) {
-        onNotify('error', 'Avval Gemini API kalitini kiriting.');
-      }
-      return;
-    }
-    setIsLoadingModels(true);
+  const handleCheckServerAi = async () => {
+    setHealthChecking(true);
     try {
-      const live = await fetchAvailableGeminiModels(k);
-      setAvailableModels(live);
-      if (live.length > 0 && !live.some((m) => m.id === settings.geminiModel)) {
-        onUpdateSettings({ geminiModel: live[0].id });
-      }
-      if (showToast) {
-        onNotify('success', `${live.length} ta faol Gemini modeli topildi!`);
-      }
-    } catch (err) {
-      if (showToast) {
-        onNotify(
-          'error',
-          err instanceof Error ? err.message : 'Modellarni tekshirib bo‘lmadi.'
-        );
+      const res = await checkServerAiHealth();
+      setServerHealth(res);
+      if (res.ok) {
+        onNotify('success', `Server AI faol! Model: ${res.model}`);
+      } else {
+        onNotify('error', res.message || 'Server AI sozlanmagan.');
       }
     } finally {
-      setIsLoadingModels(false);
-    }
-  };
-
-  useEffect(() => {
-    if (settings.geminiApiKey.trim()) {
-      void refreshModels(settings.geminiApiKey, false);
-    }
-  }, []);
-
-  const handleSaveApiKey = () => {
-    const trimmed = apiKey.trim();
-    onUpdateSettings({ geminiApiKey: trimmed });
-    onNotify('success', 'Gemini API kaliti saqlandi!');
-    if (trimmed) {
-      void refreshModels(trimmed, false);
+      setHealthChecking(false);
     }
   };
 
@@ -205,18 +162,17 @@ export function SettingsModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 zen-glass p-0 sm:p-4"
-      onClick={handleCloseModal}
+      onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         className="animate-pop-in w-full sm:max-w-lg max-h-[90vh] overflow-y-auto bg-[#F6F4EE] dark:bg-[#161D1A] border border-black/10 dark:border-white/12 rounded-t-3xl sm:rounded-3xl shadow-2xl"
       >
-        {/* Modal Header */}
         <div className="sticky top-0 z-10 zen-glass bg-[#F6F4EE]/90 dark:bg-[#161D1A]/90 px-5 py-3.5 border-b border-black/[0.08] dark:border-white/[0.09] flex items-center justify-between">
           <h2 className="font-bold text-base">KotoZen Sozlamalari</h2>
           <button
             type="button"
-            onClick={handleCloseModal}
+            onClick={onClose}
             className="w-8 h-8 rounded-full flex items-center justify-center bg-black/[0.06] dark:bg-white/[0.09] text-[#5E675D] dark:text-[#95A399] hover:text-[#1E241E] dark:hover:text-white transition-colors"
             aria-label="Yopish"
           >
@@ -285,7 +241,7 @@ export function SettingsModal({
             ) : (
               <div className="space-y-2.5">
                 <p className="text-xs text-[#5E675D] dark:text-[#95A399]">
-                  Google hisobingiz bilan kirsangiz, barcha kartalar va progress Supabase bulutida saqlanadi.
+                  Google hisobingiz bilan kirsangiz, import sessiyalari, vocabulary, study cards va progress Supabase bulutida saqlanadi.
                 </p>
                 <button
                   type="button"
@@ -301,64 +257,54 @@ export function SettingsModal({
             )}
           </section>
 
-          {/* 2. Gemini API Key & Model */}
+          {/* 2. Server-Side Gemini AI Status (Zero Browser API Key!) */}
           <section className="p-4 rounded-2xl bg-[#FFFDF9] dark:bg-[#1D2622] border border-black/[0.06] dark:border-white/[0.08] space-y-3">
-            <div className="flex items-center gap-2 font-semibold text-sm">
-              <KeyRound className="w-4 h-4 text-[#2F6F4E] dark:text-[#52B788]" />
-              Gemini AI Sozlamalari
-            </div>
-
-            <div className="flex gap-2">
-              <input
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder="AIzaSy... (Gemini API Key)"
-                className="flex-1 px-3.5 py-2 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
-              />
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <ShieldCheck className="w-4 h-4 text-[#2F6F4E] dark:text-[#52B788]" />
+                Server Gemini AI Himoyasi
+              </div>
               <button
                 type="button"
-                onClick={handleSaveApiKey}
-                className="px-4 py-2 rounded-xl bg-[#2F6F4E] hover:bg-[#255B3F] dark:bg-[#52B788] dark:hover:bg-[#68C99B] text-white dark:text-[#0E1311] font-bold text-xs shrink-0"
+                onClick={() => void handleCheckServerAi()}
+                disabled={healthChecking}
+                className="px-3 py-1.5 rounded-xl bg-[#2F6F4E]/14 dark:bg-[#52B788]/16 text-[#2F6F4E] dark:text-[#52B788] text-xs font-semibold inline-flex items-center gap-1.5"
               >
-                Saqlash
+                <RefreshCw className={`w-3 h-3 ${healthChecking ? 'animate-spin' : ''}`} />
+                Tekshirish
               </button>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="block text-xs font-medium text-[#5E675D] dark:text-[#95A399]">
-                  AI Model (Rasmiy @google/genai SDK)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => void refreshModels(undefined, true)}
-                  disabled={isLoadingModels}
-                  className="text-[11px] font-semibold text-[#2F6F4E] dark:text-[#52B788] hover:underline inline-flex items-center gap-1"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isLoadingModels ? 'animate-spin' : ''}`} />
-                  {isLoadingModels ? 'Tekshirilmoqda...' : 'Modellar ro‘yxatini yangilash'}
-                </button>
-              </div>
-              <select
-                value={settings.geminiModel}
-                onChange={(e) => {
-                  const chosen = e.target.value as GeminiModel;
-                  onUpdateSettings({ geminiModel: chosen });
-                  onNotify('success', `Model tanlandi: ${chosen}`);
-                }}
-                className="w-full px-3.5 py-2 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none"
+            <p className="text-xs text-[#5E675D] dark:text-[#95A399] leading-relaxed">
+              <code className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">GEMINI_API_KEY</code> va{' '}
+              <code className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">GEMINI_MODEL</code> faqat serverda
+              (Supabase Edge Function Secret / Server Env) saqlanadi. Brauzer va ma’lumotlar bazasiga chiqarilmaydi.
+            </p>
+
+            {serverHealth && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2 ${
+                  serverHealth.ok
+                    ? 'bg-[#2F6F4E]/10 dark:bg-[#52B788]/14 border-[#2F6F4E]/30 text-[#1E4F35] dark:text-[#D5F2E3]'
+                    : 'bg-[#c93b32]/10 border-[#c93b32]/25 text-[#a1261e] dark:text-[#ff7a70]'
+                }`}
               >
-                {!availableModels.some((m) => m.id === settings.geminiModel) && (
-                  <option value={settings.geminiModel}>{settings.geminiModel}</option>
+                {serverHealth.ok ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 )}
-                {availableModels.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.displayName}
-                  </option>
-                ))}
-              </select>
-            </div>
+                <div>
+                  {serverHealth.ok ? (
+                    <span>
+                      Server AI tayyor. Faol model: <strong>{serverHealth.model}</strong>
+                    </span>
+                  ) : (
+                    <span>{serverHealth.message}</span>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
 
           {/* 3. Voice Settings */}
@@ -387,15 +333,15 @@ export function SettingsModal({
                   onChange={(e) => onUpdateSettings({ ttsMode: e.target.value as TtsMode })}
                   className="w-full px-3 py-2 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-xs font-medium focus:outline-none"
                 >
-                  <option value="auto">Gibrid Avto (0ms + Kesh Gemini)</option>
-                  <option value="gemini">Faqat Gemini 3.8 Studio ovozi</option>
+                  <option value="auto">Gibrid Avto (0ms + Kesh Server)</option>
+                  <option value="gemini">Faqat Server Studio ovozi</option>
                   <option value="webspeech">Qurilma ovozi (Oflayn, 0ms)</option>
                 </select>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#5E675D] dark:text-[#95A399] mb-1">
-                  Gemini 3.8 Studio ovozi
+                  Studio ovozi
                 </label>
                 <select
                   value={settings.ttsVoice}

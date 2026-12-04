@@ -1,31 +1,71 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { User } from '@supabase/supabase-js';
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  Layers,
   Leaf,
   Loader2,
   PenLine,
+  Play,
   Plus,
+  RefreshCw,
+  Scissors,
   Sparkles,
   Square,
 } from 'lucide-react';
 import {
   CancelledError,
-  generateCardsBatchWithGemini,
   generateSingleCardWithGemini,
+  requestVocabularyBatchFromServer,
 } from '../lib/gemini';
+import {
+  BatchPersistPayload,
+  OrchestratorProgress,
+  runImportBatches,
+} from '../lib/importOrchestrator';
+import { ParsedVocabularyResult, parseVocabularyInput } from '../lib/parser';
 import { instantiateStarterPack, STARTER_PACKS, StarterPack } from '../lib/starterPacks';
-import { createUuid, encodeExamplesToStorage } from '../lib/storage';
-import { Card, ExampleSentence, UserSettings } from '../types';
-import { CopyButton } from './CopyButton';
+import {
+  createUuid,
+  encodeExamplesToStorage,
+  loadActiveImportSessionSync,
+  loadStudyCardsLocal,
+  loadVocabularyLocal,
+  saveActiveImportSessionLocal,
+  saveStudyCardsLocal,
+  saveVocabularyLocal,
+} from '../lib/storage';
+import {
+  generateStudyCardsForVocabulary,
+  vocabularyItemToSkillPathCard,
+} from '../lib/studyCardGenerator';
+import {
+  fetchLatestCloudImportSession,
+  upsertCloudImport,
+  upsertCloudImportBatches,
+  upsertCloudStudyCards,
+  upsertCloudVocabulary,
+} from '../lib/supabase';
+import {
+  Card,
+  ExampleSentence,
+  ImportBatchRecord,
+  ImportRecord,
+  StudyCardRecord,
+  VocabularyItem,
+} from '../types';
+import { StudyCardsModal } from './StudyCardsModal';
 
 interface AddWordsTabProps {
   existingCards: Card[];
   existingDecks: string[];
-  settings: UserSettings;
+  user: User | null;
   onAddCards: (newCards: Card[]) => void;
-  onModelResolved: (model: string) => void;
   onGoStudy: () => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'humor', message: string) => void;
   onOpenSettings: () => void;
@@ -36,27 +76,66 @@ type AddMode = 'ai' | 'manual' | 'packs';
 export function AddWordsTab({
   existingCards,
   existingDecks,
-  settings,
+  user,
   onAddCards,
-  onModelResolved,
   onGoStudy,
   onNotify,
   onOpenSettings,
 }: AddWordsTabProps) {
   const [mode, setMode] = useState<AddMode>('ai');
-  const [lastAddedCount, setLastAddedCount] = useState(0);
 
-  // Batch AI state
-  const [batchInput, setBatchInput] = useState('');
-  const [batchDeck, setBatchDeck] = useState(() => existingDecks[0] || 'Asosiy');
-  const batchDeckDirtyRef = useRef(false);
-  const [skipDuplicates, setSkipDuplicates] = useState(true);
-  const [isBatchRunning, setIsBatchRunning] = useState(false);
-  const [batchProgress, setBatchProgress] = useState({ done: 0, total: 0 });
-  const [statusNotice, setStatusNotice] = useState('');
-  const [recentAdded, setRecentAdded] = useState<Card[]>([]);
-  const [batchError, setBatchError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  // Step 1-2: Raw input & Local Parser preview
+  const [rawInput, setRawInput] = useState('');
+  const [deckOverride, setDeckOverride] = useState('');
+  const [parsedPreview, setParsedPreview] = useState<ParsedVocabularyResult | null>(null);
+
+  // Step 4-7: Batch Import Session, Progress & Resume state
+  const [activeSession, setActiveSession] = useState<{
+    importRecord: ImportRecord;
+    batches: ImportBatchRecord[];
+  } | null>(() => {
+    const local = loadActiveImportSessionSync();
+    return local ? { importRecord: local.importRecord, batches: local.batches } : null;
+  });
+  const [vocabularyList, setVocabularyList] = useState<VocabularyItem[]>(() =>
+    loadVocabularyLocal()
+  );
+  const [studyCardsList, setStudyCardsList] = useState<StudyCardRecord[]>(() =>
+    loadStudyCardsLocal()
+  );
+  const [progress, setProgress] = useState<OrchestratorProgress | null>(() => {
+    const local = loadActiveImportSessionSync();
+    if (!local) return null;
+    const vocab = loadVocabularyLocal().filter((v) => v.importId === local.importRecord.id);
+    const readyCount = vocab.filter((v) => v.status === 'ready').length;
+    const needsReviewCount = vocab.filter((v) => v.status === 'needs_review').length;
+    const completedBatches = local.batches.filter((b) => b.status === 'completed').length;
+    return {
+      importId: local.importRecord.id,
+      status: local.importRecord.status,
+      currentBatch: completedBatches,
+      totalBatches: local.batches.length,
+      totalWords: local.importRecord.totalWords,
+      readyCount,
+      needsReviewCount,
+      failedCount: local.failedWords?.length || 0,
+      completedWords: readyCount + needsReviewCount,
+    };
+  });
+
+  const [isImporting, setIsImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [showStudyCardsPreview, setShowStudyCardsPreview] = useState(false);
+  const [practicingStudyCards, setPracticingStudyCards] = useState(false);
+
+  // Review edits for ambiguous ('needs_review') items
+  const [reviewDrafts, setReviewDrafts] = useState<
+    Record<string, { kana: string; meaningUz: string }>
+  >({});
+
+  // Double-click / concurrent execution guard
+  const isImportingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // Manual single card state
   const [kanji, setKanji] = useState('');
@@ -68,234 +147,349 @@ export function AddWordsTab({
   const [exampleReading, setExampleReading] = useState('');
   const [exampleUz, setExampleUz] = useState('');
   const [singleDeck, setSingleDeck] = useState(() => existingDecks[0] || 'Asosiy');
-  const singleDeckDirtyRef = useRef(false);
   const [isSingleGenerating, setIsSingleGenerating] = useState(false);
 
+  // Hydrate latest import session from Supabase (READ-ONLY — NEVER calls Gemini on mount!)
   useEffect(() => {
-    if (existingDecks.length > 0) {
-      if (!batchDeckDirtyRef.current && batchDeck === 'Asosiy') {
-        setBatchDeck(existingDecks[0]);
-      }
-      if (!singleDeckDirtyRef.current && singleDeck === 'Asosiy') {
-        setSingleDeck(existingDecks[0]);
-      }
-    }
-  }, [existingDecks, batchDeck, singleDeck]);
-
-  const extractLookupKey = (raw: string) =>
-    raw
-      .replace(/[（(][^()（）]*[)）]/g, '')
-      .split(/\s*[|\-—:]\s*/)[0]
-      .replace(/\s+/g, '')
-      .trim();
-
-  const parsedStats = useMemo(() => {
-    const parsedWords = batchInput
-      .split(/[\n,、;；\t]+/)
-      .flatMap((segment) => {
-        const cleaned = segment.replace(/^\d+[.)\-•\s]+/, '').trim();
-        if (!cleaned) return [];
-        if (/[()（）|\-—:]/.test(cleaned)) return [cleaned];
-        return cleaned.split(/\s+/).filter(Boolean);
+    if (!user) return;
+    let cancelled = false;
+    void fetchLatestCloudImportSession(user).then((cloud) => {
+      if (cancelled || !cloud) return;
+      setActiveSession((prev) => {
+        if (!prev || new Date(cloud.importRecord.updatedAt) >= new Date(prev.importRecord.updatedAt)) {
+          saveActiveImportSessionLocal({
+            importRecord: cloud.importRecord,
+            batches: cloud.batches,
+          });
+          return { importRecord: cloud.importRecord, batches: cloud.batches };
+        }
+        return prev;
       });
-
-    const unique = Array.from(new Set(parsedWords));
-    const existingSet = new Set(existingCards.map((c) => extractLookupKey(c.kanji)));
-    const fresh = skipDuplicates
-      ? unique.filter((w) => !existingSet.has(extractLookupKey(w)))
-      : unique;
-    return {
-      totalInput: unique.length,
-      freshWords: fresh,
-      duplicateCount: unique.length - fresh.length,
+      if (cloud.vocabulary.length > 0) {
+        setVocabularyList((prev) => {
+          const map = new Map(prev.map((v) => [`${v.importId}::${v.lesson}::${v.word}`, v]));
+          for (const v of cloud.vocabulary) {
+            map.set(`${v.importId}::${v.lesson}::${v.word}`, v);
+          }
+          const merged = Array.from(map.values());
+          saveVocabularyLocal(merged);
+          return merged;
+        });
+      }
+      if (cloud.studyCards.length > 0) {
+        setStudyCardsList((prev) => {
+          const map = new Map(prev.map((s) => [s.id, s]));
+          for (const sc of cloud.studyCards) {
+            map.set(sc.id, sc);
+          }
+          const merged = Array.from(map.values());
+          saveStudyCardsLocal(merged);
+          return merged;
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
     };
-  }, [batchInput, existingCards, skipDuplicates]);
+  }, [user]);
 
   useEffect(() => {
-    return () => abortRef.current?.abort();
+    return () => {
+      abortControllerRef.current?.abort();
+    };
   }, []);
 
-  const makeCard = (
-    data: {
-      kanji: string;
-      reading: string;
-      meaning: string;
-      mnemonic: string;
-      note: string;
-      examples: ExampleSentence[];
-    },
-    deckName: string
-  ): Card => {
-    const now = new Date().toISOString();
-    return {
-      id: createUuid(),
-      kanji: data.kanji,
-      reading: data.reading,
-      meaning: data.meaning,
-      mnemonic: data.mnemonic,
-      note: data.note,
-      examples: data.examples,
-      compounds: encodeExamplesToStorage(data.examples),
-      deck: deckName.trim() || 'Umumiy',
-      status: 'new',
-      interval: 0,
-      easeFactor: 2.5,
-      repetitions: 0,
-      lapses: 0,
-      nextReview: now,
-      lastReviewed: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-  };
-
-  const handleBatchGenerate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!settings.geminiApiKey.trim()) {
-      onNotify('error', 'Gemini API kaliti kiritilmagan! Avval Sozlamalarda kiriting.');
-      onOpenSettings();
+  // Step 2: Local Parser (NEVER calls Gemini)
+  const handleParseWords = () => {
+    if (!rawInput.trim()) {
+      onNotify('error', 'Avval yaponcha so‘zlar matnini joylashtiring.');
       return;
     }
+    const parsed = parseVocabularyInput(rawInput);
+    if (parsed.words.length === 0) {
+      onNotify('error', 'Matndan birorta ham yaponcha so‘z ajratib bo‘lmadi.');
+      return;
+    }
+    setParsedPreview(parsed);
+    setImportError(null);
+    onNotify(
+      'info',
+      `${parsed.words.length} ta so‘z, ${parsed.batches.length} ta batch ajratildi (Dars: ${parsed.lesson}).`
+    );
+  };
 
-    const { totalInput, freshWords, duplicateCount } = parsedStats;
-    if (totalInput === 0) {
+  // Persist after each batch (local + Supabase + Skill Path bridge)
+  const persistBatchOutput = async (
+    payload: BatchPersistPayload,
+    customDeckName?: string
+  ): Promise<void> => {
+    // 1. Update local vocabulary & study_cards immediately
+    if (payload.vocabularyItems.length > 0) {
+      setVocabularyList((prev) => {
+        const map = new Map(prev.map((v) => [`${v.importId}::${v.lesson}::${v.word}`, v]));
+        for (const item of payload.vocabularyItems) {
+          map.set(`${item.importId}::${item.lesson}::${item.word}`, item);
+        }
+        const next = Array.from(map.values());
+        saveVocabularyLocal(next);
+        return next;
+      });
+    }
+
+    if (payload.studyCards.length > 0) {
+      setStudyCardsList((prev) => {
+        const map = new Map(prev.map((s) => [s.id, s]));
+        for (const sc of payload.studyCards) {
+          map.set(sc.id, sc);
+        }
+        const next = Array.from(map.values());
+        saveStudyCardsLocal(next);
+        return next;
+      });
+    }
+
+    // 2. Update active import session batches locally
+    setActiveSession((prev) => {
+      const updatedBatches = (prev?.batches || []).map((b) =>
+        b.id === payload.batch.id ? payload.batch : b
+      );
+      if (!updatedBatches.some((b) => b.id === payload.batch.id)) {
+        updatedBatches.push(payload.batch);
+      }
+      const nextSession = {
+        importRecord: payload.importRecord,
+        batches: updatedBatches,
+      };
+      saveActiveImportSessionLocal(nextSession);
+      return nextSession;
+    });
+
+    // 3. Bridge confirmed ('ready') items into Skill Path & Dictionary immediately
+    const readySkillCards = payload.vocabularyItems
+      .filter((v) => v.status === 'ready')
+      .map((v) => vocabularyItemToSkillPathCard(v, customDeckName));
+    if (readySkillCards.length > 0) {
+      onAddCards(readySkillCards);
+    }
+
+    // 4. Persist immediately to Supabase when authenticated
+    if (user) {
+      await upsertCloudImport(user, payload.importRecord);
+      await upsertCloudImportBatches(user, [payload.batch]);
+      if (payload.vocabularyItems.length > 0) {
+        await upsertCloudVocabulary(user, payload.vocabularyItems);
+      }
+      if (payload.studyCards.length > 0) {
+        await upsertCloudStudyCards(user, payload.studyCards);
+      }
+    }
+  };
+
+  const executeImportRun = async (
+    importRecord: ImportRecord,
+    batches: ImportBatchRecord[],
+    customDeckName?: string
+  ) => {
+    if (isImportingRef.current) return; // Hard double-click guard
+    isImportingRef.current = true;
+    setIsImporting(true);
+    setImportError(null);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const existingForImport = vocabularyList.filter((v) => v.importId === importRecord.id);
+
+      const result = await runImportBatches({
+        importRecord,
+        batches,
+        existingVocabulary: existingForImport,
+        signal: controller.signal,
+        callBatchApi: (p) =>
+          requestVocabularyBatchFromServer({
+            importId: p.importId,
+            batchId: p.batchId,
+            batchIndex: p.batchIndex,
+            lesson: p.lesson,
+            words: p.words,
+            persistOnServer: false,
+            signal: p.signal,
+          }),
+        onBatchPersist: (payload) => persistBatchOutput(payload, customDeckName),
+        onProgress: (prog) => setProgress(prog),
+      });
+
+      const finalSession = {
+        importRecord: result.importRecord,
+        batches: result.batches,
+        failedWords: result.failedWords,
+      };
+      setActiveSession({ importRecord: result.importRecord, batches: result.batches });
+      saveActiveImportSessionLocal(finalSession);
+
+      if (user) {
+        await upsertCloudImport(user, result.importRecord).catch(() => undefined);
+      }
+
+      if (result.haltedByRateLimit) {
+        const msg = 'API limiti yetdi, keyinroq davom ettirish mumkin';
+        setImportError(msg);
+        onNotify('error', msg);
+      } else if (result.errorMessage && result.errorCode !== 'cancelled') {
+        setImportError(result.errorMessage);
+        onNotify('error', result.errorMessage);
+      } else if (result.errorCode === 'cancelled') {
+        onNotify('info', 'Import to‘xtatildi. Tugagan batchlar saqlandi.');
+      } else {
+        const readyN = result.vocabularyItems.filter((v) => v.status === 'ready').length;
+        const revN = result.vocabularyItems.filter((v) => v.status === 'needs_review').length;
+        onNotify(
+          'success',
+          `${readyN} ta so‘z va ${result.studyCards.length} ta study card tayyor!${
+            revN > 0 ? ` (${revN} ta tekshirish kerak)` : ''
+          }`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Import jarayonida xatolik yuz berdi.';
+      setImportError(msg);
+      onNotify(err instanceof CancelledError ? 'info' : 'error', msg);
+    } finally {
+      abortControllerRef.current = null;
+      isImportingRef.current = false;
+      setIsImporting(false);
+    }
+  };
+
+  // Step 4: Start Import Button (only runs on user click!)
+  const handleStartImport = async () => {
+    if (isImportingRef.current || isImporting) return;
+
+    const parsed = parsedPreview || parseVocabularyInput(rawInput);
+    if (parsed.words.length === 0) {
       onNotify('error', 'Kamida bitta yaponcha so‘z kiriting.');
       return;
     }
-    if (freshWords.length === 0) {
-      onNotify('info', `Kiritilgan ${totalInput} ta so‘zning barchasi lug‘atingizda bor.`);
-      return;
-    }
-    if (duplicateCount > 0) {
-      onNotify('info', `${duplicateCount} ta takroriy so‘z o‘tkazib yuborildi.`);
-    }
+    setParsedPreview(parsed);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLastAddedCount(0);
-    setBatchError(null);
-    setStatusNotice('');
-    setRecentAdded([]);
-    setIsBatchRunning(true);
-    setBatchProgress({ done: 0, total: freshWords.length });
-
-    const CHUNK_SIZE = 6;
-    let totalSaved = 0;
-    let completedWordsCount = 0;
-    const failedWords: string[] = [];
-
-    const runChunkWithSplit = async (wordsChunk: string[]): Promise<void> => {
-      if (wordsChunk.length === 0) return;
-      if (controller.signal.aborted) {
-        throw new CancelledError();
-      }
-      try {
-        await generateCardsBatchWithGemini(
-          wordsChunk,
-          settings.geminiApiKey,
-          settings.geminiModel,
-          (receivedItems) => {
-            const newCards = receivedItems.map((item) => makeCard(item, batchDeck));
-            if (newCards.length > 0) {
-              onAddCards(newCards);
-              totalSaved += newCards.length;
-              setRecentAdded((prev) => [...newCards, ...prev].slice(0, 8));
-            }
-          },
-          (retryMsg) => setStatusNotice(retryMsg),
-          controller.signal,
-          onModelResolved
-        );
-        completedWordsCount += wordsChunk.length;
-        setBatchProgress({
-          done: Math.min(freshWords.length, completedWordsCount),
-          total: freshWords.length,
-        });
-      } catch (err) {
-        if (err instanceof CancelledError) throw err;
-
-        if (wordsChunk.length > 1) {
-          const mid = Math.ceil(wordsChunk.length / 2);
-          setStatusNotice(`${wordsChunk.length} talik guruh bo‘linib qayta urinilmoqda...`);
-          await runChunkWithSplit(wordsChunk.slice(0, mid));
-          await runChunkWithSplit(wordsChunk.slice(mid));
-          return;
-        }
-
-        const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('API kalit') || msg.includes('403') || msg.includes('401')) {
-          throw err;
-        }
-        failedWords.push(wordsChunk[0]);
-        completedWordsCount += 1;
-        setBatchProgress({
-          done: Math.min(freshWords.length, completedWordsCount),
-          total: freshWords.length,
-        });
-      }
+    const nowIso = new Date().toISOString();
+    const importId = createUuid();
+    const newImportRecord: ImportRecord = {
+      id: importId,
+      lesson: parsed.lesson,
+      rawText: rawInput,
+      totalWords: parsed.words.length,
+      completedWords: 0,
+      status: 'pending',
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
-    try {
-      for (let i = 0; i < freshWords.length; i += CHUNK_SIZE) {
-        if (controller.signal.aborted) throw new CancelledError();
-        if (i > 0) await new Promise((r) => setTimeout(r, 250));
-        await runChunkWithSplit(freshWords.slice(i, i + CHUNK_SIZE));
-      }
+    const newBatches: ImportBatchRecord[] = parsed.batches.map((words, idx) => ({
+      id: createUuid(),
+      importId,
+      batchIndex: idx,
+      words,
+      status: 'pending',
+      attempts: 0,
+      lastError: '',
+      nextRetryAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    }));
 
-      setLastAddedCount(totalSaved);
-      if (totalSaved > 0 && failedWords.length === 0) {
-        onNotify('success', `${totalSaved} ta karta yaratildi va saqlandi!`);
-        setBatchInput('');
-      } else if (totalSaved > 0 && failedWords.length > 0) {
-        setBatchInput(failedWords.join('\n'));
-        setBatchError(
-          `${totalSaved} ta karta saqlandi, lekin ${failedWords.length} ta so‘zni yaratib bo‘lmadi.`
-        );
-        onNotify('error', `${totalSaved} ta saqlandi, ${failedWords.length} ta so‘z qoldi.`);
-      } else {
-        setBatchError(
-          'Hech qanday karta yaratilmadi. API kaliti, model yoki so‘zlarni tekshiring.'
-        );
-        onNotify('error', 'Hech qanday karta yaratilmadi.');
+    setActiveSession({ importRecord: newImportRecord, batches: newBatches });
+    saveActiveImportSessionLocal({ importRecord: newImportRecord, batches: newBatches });
+    setProgress({
+      importId,
+      status: 'pending',
+      currentBatch: 0,
+      totalBatches: newBatches.length,
+      totalWords: parsed.words.length,
+      readyCount: 0,
+      needsReviewCount: 0,
+      failedCount: 0,
+      completedWords: 0,
+      message: 'Import qilinmoqda...',
+    });
+
+    try {
+      if (user) {
+        await upsertCloudImport(user, newImportRecord);
+        await upsertCloudImportBatches(user, newBatches);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Xatolik yuz berdi.';
-      setBatchError(msg);
-      const remaining =
-        completedWordsCount < freshWords.length
-          ? [...failedWords, ...freshWords.slice(completedWordsCount)]
-          : failedWords;
-      if (remaining.length > 0 && totalSaved > 0) {
-        setBatchInput(remaining.join('\n'));
-      }
-      if (totalSaved > 0) setLastAddedCount(totalSaved);
-      onNotify(err instanceof CancelledError ? 'info' : 'error', msg);
-    } finally {
-      abortRef.current = null;
-      setIsBatchRunning(false);
+      const msg = err instanceof Error ? err.message : 'Supabase saqlash xatosi';
+      setImportError(msg);
+      onNotify('error', msg);
+      return;
     }
+
+    await executeImportRun(newImportRecord, newBatches, deckOverride.trim() || undefined);
   };
 
+  // Step 7: Resume ONLY pending, failed, or rate_limited batches (NEVER completed batches!)
+  const handleResumeImport = async () => {
+    if (!activeSession || isImportingRef.current || isImporting) return;
+    await executeImportRun(
+      activeSession.importRecord,
+      activeSession.batches,
+      deckOverride.trim() || undefined
+    );
+  };
+
+  // Approve ambiguous ('needs_review') item and generate its 6 local study cards
+  const handleApproveReviewItem = async (item: VocabularyItem) => {
+    const draft = reviewDrafts[item.id];
+    const nowIso = new Date().toISOString();
+    const confirmed: VocabularyItem = {
+      ...item,
+      kana: (draft?.kana ?? item.kana).trim(),
+      meaningUz: (draft?.meaningUz ?? item.meaningUz).trim(),
+      status: 'ready',
+      confidence: Math.max(item.confidence, 0.9),
+      updatedAt: nowIso,
+    };
+
+    const newStudyCards = generateStudyCardsForVocabulary(confirmed, nowIso);
+
+    setVocabularyList((prev) => {
+      const next = prev.map((v) => (v.id === confirmed.id ? confirmed : v));
+      saveVocabularyLocal(next);
+      return next;
+    });
+    setStudyCardsList((prev) => {
+      const map = new Map(prev.map((s) => [s.id, s]));
+      for (const sc of newStudyCards) map.set(sc.id, sc);
+      const next = Array.from(map.values());
+      saveStudyCardsLocal(next);
+      return next;
+    });
+
+    onAddCards([vocabularyItemToSkillPathCard(confirmed, deckOverride.trim() || undefined)]);
+
+    if (user) {
+      try {
+        await upsertCloudVocabulary(user, [confirmed]);
+        await upsertCloudStudyCards(user, newStudyCards);
+      } catch (err) {
+        onNotify('error', err instanceof Error ? err.message : 'Supabase saqlash xatosi');
+        return;
+      }
+    }
+    onNotify('success', `«${confirmed.word}» tasdiqlandi va 6 ta karta yaratildi!`);
+  };
+
+  // Manual single card handlers
   const handleAiFillSingle = async () => {
     if (!kanji.trim()) {
       onNotify('error', 'Avval Kanji yoki yaponcha so‘zni kiriting.');
       return;
     }
-    if (!settings.geminiApiKey.trim()) {
-      onNotify('error', 'Gemini API kaliti kiritilmagan! Avval Sozlamalarda kiriting.');
-      onOpenSettings();
-      return;
-    }
-
     setIsSingleGenerating(true);
     try {
-      const data = await generateSingleCardWithGemini(
-        kanji.trim(),
-        settings.geminiApiKey,
-        settings.geminiModel,
-        onModelResolved
-      );
+      const data = await generateSingleCardWithGemini(kanji.trim(), singleDeck);
       setKanji(data.kanji || kanji.trim());
       setReading(data.reading);
       setMeaning(data.meaning);
@@ -306,9 +500,9 @@ export function AddWordsTab({
         setExampleReading(data.examples[0].reading);
         setExampleUz(data.examples[0].uz);
       }
-      onNotify('success', 'AI barcha maydonlarni to‘ldirdi!');
+      onNotify('success', 'Server AI barcha maydonlarni to‘ldirdi!');
     } catch (err) {
-      onNotify('error', err instanceof Error ? err.message : 'AI bilan bog‘lanib bo‘lmadi.');
+      onNotify('error', err instanceof Error ? err.message : 'Server AI xatosi.');
     } finally {
       setIsSingleGenerating(false);
     }
@@ -324,21 +518,29 @@ export function AddWordsTab({
     const examples: ExampleSentence[] = exampleJa.trim()
       ? [{ ja: exampleJa.trim(), reading: exampleReading.trim(), uz: exampleUz.trim() }]
       : [];
-
-    const card = makeCard(
-      {
-        kanji: kanji.trim(),
-        reading: reading.trim(),
-        meaning: meaning.trim(),
-        mnemonic: mnemonic.trim(),
-        note: note.trim(),
-        examples,
-      },
-      singleDeck
-    );
+    const now = new Date().toISOString();
+    const card: Card = {
+      id: createUuid(),
+      kanji: kanji.trim(),
+      reading: reading.trim(),
+      meaning: meaning.trim(),
+      mnemonic: mnemonic.trim(),
+      note: note.trim(),
+      examples,
+      compounds: encodeExamplesToStorage(examples),
+      deck: singleDeck.trim() || 'Umumiy',
+      status: 'new',
+      interval: 0,
+      easeFactor: 2.5,
+      repetitions: 0,
+      lapses: 0,
+      nextReview: now,
+      lastReviewed: null,
+      createdAt: now,
+      updatedAt: now,
+    };
 
     onAddCards([card]);
-    setLastAddedCount(1);
     onNotify('success', `«${card.kanji}» lug‘atga qo‘shildi!`);
     setKanji('');
     setReading('');
@@ -351,21 +553,37 @@ export function AddWordsTab({
   };
 
   const handleAddStarterPack = (pack: StarterPack) => {
-    const existingSet = new Set(existingCards.map((c) => extractLookupKey(c.kanji)));
-    const fresh = instantiateStarterPack(pack).filter(
-      (c) => !existingSet.has(extractLookupKey(c.kanji))
-    );
+    const existingSet = new Set(existingCards.map((c) => c.kanji.trim()));
+    const fresh = instantiateStarterPack(pack).filter((c) => !existingSet.has(c.kanji.trim()));
     if (fresh.length === 0) {
-      onNotify('info', `«${pack.title}» to‘plamidagi barcha so‘zlar allaqachon lug‘atingizda bor.`);
+      onNotify('info', `«${pack.title}» to‘plamidagi barcha so‘zlar allaqachon lug‘atda bor.`);
       return;
     }
     onAddCards(fresh);
-    setLastAddedCount(fresh.length);
     onNotify('success', `«${pack.title}» — ${fresh.length} ta so‘z qo‘shildi!`);
   };
 
-  const progressPct =
-    batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0;
+  const activeVocabForSession = useMemo(() => {
+    if (!activeSession) return [];
+    return vocabularyList.filter((v) => v.importId === activeSession.importRecord.id);
+  }, [activeSession, vocabularyList]);
+
+  const activeStudyCardsForSession = useMemo(() => {
+    const vocabIds = new Set(activeVocabForSession.map((v) => v.id));
+    return studyCardsList.filter((sc) => vocabIds.has(sc.vocabularyId));
+  }, [activeVocabForSession, studyCardsList]);
+
+  const needsReviewItems = useMemo(
+    () => activeVocabForSession.filter((v) => v.status === 'needs_review'),
+    [activeVocabForSession]
+  );
+
+  const incompleteBatchesCount = useMemo(() => {
+    if (!activeSession) return 0;
+    return activeSession.batches.filter(
+      (b) => b.status === 'pending' || b.status === 'failed' || b.status === 'rate_limited'
+    ).length;
+  }, [activeSession]);
 
   return (
     <div className="space-y-4 animate-pop-in">
@@ -381,7 +599,7 @@ export function AddWordsTab({
           }`}
         >
           <Sparkles className={`w-3.5 h-3.5 ${mode === 'ai' ? 'text-[#2F6F4E] dark:text-[#52B788]' : ''}`} />
-          <span>AI Yaratish</span>
+          <span>Batch Import</span>
         </button>
         <button
           type="button"
@@ -409,150 +627,336 @@ export function AddWordsTab({
         </button>
       </div>
 
-      {/* MODE 1: AI BATCH CREATOR */}
+      {/* MODE 1: SAFE SEQUENTIAL BATCH IMPORT */}
       {mode === 'ai' && (
-        <form
-          onSubmit={handleBatchGenerate}
-          className="zen-card rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] p-4 sm:p-6 space-y-4"
-        >
-          <div>
-            <h2 className="text-base sm:text-lg font-bold tracking-tight">
-              Gemini AI bilan So‘z Yaratish
-            </h2>
-            <p className="text-xs text-[#5E675D] dark:text-[#95A399] mt-0.5">
-              1 ta yoki o‘nlab yaponcha so‘z kiriting — o‘qilish, aniq o‘zbekcha ma’no, mnemonika va tabiiy gap tayyorlanadi.
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <label className="block text-xs font-semibold text-[#5E675D] dark:text-[#95A399]">
-              Bo‘lim (Chapter / Deck)
-            </label>
-            <input
-              list="deck-suggestions"
-              value={batchDeck}
-              onChange={(e) => {
-                batchDeckDirtyRef.current = true;
-                setBatchDeck(e.target.value);
-              }}
-              placeholder="Masalan: N4 Fe'llar"
-              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/[0.1] text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
-            />
-            {existingDecks.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {existingDecks.slice(0, 8).map((d) => (
-                  <button
-                    key={d}
-                    type="button"
-                    onClick={() => {
-                      batchDeckDirtyRef.current = true;
-                      setBatchDeck(d);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                      batchDeck === d
-                        ? 'bg-[#2F6F4E]/14 border-[#2F6F4E]/40 text-[#2F6F4E] dark:text-[#52B788]'
-                        : 'bg-[#EDE9DF]/70 dark:bg-[#1E2723] border-transparent text-[#5E675D] dark:text-[#95A399]'
-                    }`}
-                  >
-                    {d}
-                  </button>
-                ))}
+        <div className="space-y-4">
+          <div className="zen-card rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] p-4 sm:p-6 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold tracking-tight">
+                  So‘zlarni Import Qilish (10 tadan Batch)
+                </h2>
+                <p className="text-xs text-[#5E675D] dark:text-[#95A399] mt-0.5">
+                  Matnni joylashtiring → mahalliy parser bilan tozalang → server orqali ketma-ket (concurrency = 1) kartalar yarating.
+                </p>
               </div>
-            )}
-          </div>
-
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-[#5E675D] dark:text-[#95A399]">
-                Yaponcha so‘zlar
-              </label>
-              {parsedStats.totalInput > 0 && (
-                <span className="tabular-nums text-[11px] font-semibold text-[#2F6F4E] dark:text-[#52B788]">
-                  {parsedStats.freshWords.length} ta yangi
-                  {parsedStats.duplicateCount > 0 ? ` (${parsedStats.duplicateCount} ta bor)` : ''}
-                </span>
-              )}
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-2.5 py-1 rounded-xl bg-black/[0.04] dark:bg-white/[0.06] text-[11px] font-semibold text-[#5E675D] dark:text-[#95A399] hover:text-[#2F6F4E] shrink-0"
+              >
+                Server AI holati
+              </button>
             </div>
-            <textarea
-              rows={5}
-              value={batchInput}
-              onChange={(e) => setBatchInput(e.target.value)}
-              placeholder={'Masalan:\n確認\n予約\n自由の女神\nyoki vergul bilan: 経験, 準備, 努力'}
-              className="w-full px-4 py-3 rounded-2xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/[0.1] font-jp text-base focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
-            />
-          </div>
 
-          <label className="flex items-center gap-2 text-xs text-[#5E675D] dark:text-[#95A399] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={skipDuplicates}
-              onChange={(e) => setSkipDuplicates(e.target.checked)}
-              className="w-4 h-4 accent-[#2F6F4E] dark:accent-[#52B788] rounded"
-            />
-            <span>Lug‘atda bor so‘zlarni o‘tkazib yuborish</span>
-          </label>
+            {/* 1. Textarea */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-[#5E675D] dark:text-[#95A399]">
+                Yaponcha dars matni (Header va tinish belgilari avtomatik tozalanadi)
+              </label>
+              <textarea
+                rows={6}
+                value={rawInput}
+                disabled={isImporting}
+                onChange={(e) => {
+                  setRawInput(e.target.value);
+                  setParsedPreview(null);
+                }}
+                placeholder={
+                  '第一1課の言葉提出:\n\n完了, 手続き, 返却, 貸し出し, 発行,\n報告、報告書, 追いかける、来店, ポスト, 誠に。'
+                }
+                className="w-full px-4 py-3 rounded-2xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/[0.1] font-jp text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788] disabled:opacity-60"
+              />
+            </div>
 
-          {isBatchRunning && (
-            <div className="space-y-2 p-3.5 rounded-2xl bg-[#2F6F4E]/8 dark:bg-[#52B788]/10 border border-[#2F6F4E]/20">
-              <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
-                <span>
-                  Tayyorlanmoqda: {batchProgress.done} / {batchProgress.total}
-                </span>
-                <span>{batchProgress.done === 0 ? 'Kutilmoqda...' : `${progressPct}%`}</span>
-              </div>
-              <div className="w-full h-1.5 rounded-full bg-black/8 dark:bg-white/10 overflow-hidden">
-                <div
-                  className="h-full bg-[#2F6F4E] dark:bg-[#52B788] transition-all duration-300"
-                  style={{ width: `${Math.max(8, progressPct)}%` }}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-xs font-semibold text-[#5E675D] dark:text-[#95A399] mb-1">
+                  Bo‘lim nomi (Ixtiyoriy — bo‘sh qolsa Dars raqami olinadi)
+                </label>
+                <input
+                  list="deck-suggestions"
+                  value={deckOverride}
+                  disabled={isImporting}
+                  onChange={(e) => setDeckOverride(e.target.value)}
+                  placeholder="Masalan: 1-dars"
+                  className="w-full px-3.5 py-2 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/[0.1] text-sm focus:outline-none"
                 />
               </div>
-              {statusNotice && (
-                <p className="text-[11px] text-[#2F6F4E] dark:text-[#52B788]">{statusNotice}</p>
-              )}
-            </div>
-          )}
 
-          {batchError && !isBatchRunning && (
-            <div className="animate-pop-in p-3.5 rounded-2xl bg-[#c93b32]/10 border border-[#c93b32]/25 flex items-start gap-2.5 text-xs text-[#a1261e] dark:text-[#ff7a70]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <p className="font-semibold">{batchError}</p>
-                <button type="button" onClick={onOpenSettings} className="underline font-bold">
-                  Sozlamalarni tekshirish
-                </button>
-              </div>
-            </div>
-          )}
-
-          {lastAddedCount > 0 && !isBatchRunning && (
-            <div className="animate-pop-in p-3.5 rounded-2xl bg-[#2F6F4E]/12 dark:bg-[#52B788]/14 border border-[#2F6F4E]/25 space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-xs sm:text-sm font-semibold text-[#23543A] dark:text-[#52B788]">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  <span>{lastAddedCount} ta karta saqlandi!</span>
-                </div>
+              {/* 2. "So‘zlarni ajratish" Button (Local JS Parser only) */}
+              <div className="flex items-end">
                 <button
                   type="button"
-                  onClick={onGoStudy}
-                  className="px-3.5 py-1.5 rounded-xl bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311] text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                  disabled={isImporting}
+                  onClick={handleParseWords}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#EDE9DF] dark:bg-[#1E2723] hover:bg-[#E2DDD0] dark:hover:bg-[#26332D] disabled:opacity-50 font-bold text-xs sm:text-sm inline-flex items-center justify-center gap-2 transition-colors"
                 >
-                  Yo‘lga o‘tish
-                  <ArrowRight className="w-3.5 h-3.5" />
+                  <Scissors className="w-4 h-4 text-[#2F6F4E] dark:text-[#52B788]" />
+                  So‘zlarni ajratish
                 </button>
               </div>
+            </div>
 
-              {recentAdded.length > 0 && (
-                <div className="space-y-1.5 pt-1 border-t border-[#2F6F4E]/20">
-                  {recentAdded.map((c) => (
-                    <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
-                      <div className="truncate">
-                        <span className="font-jp font-bold mr-1.5">{c.kanji}</span>
-                        <span className="font-jp text-[#5E675D] dark:text-[#95A399] mr-1.5">
-                          {c.reading}
-                        </span>
-                        <span>— {c.meaning}</span>
+            {/* 3. Parser Preview */}
+            {parsedPreview && (
+              <div className="animate-pop-in p-4 rounded-2xl bg-[#EDE9DF]/65 dark:bg-[#101613] border border-black/[0.06] dark:border-white/[0.08] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="px-2.5 py-1 rounded-full bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311] text-xs font-bold">
+                      Dars (Lesson): {parsedPreview.lesson}
+                    </span>
+                    <span className="text-xs font-semibold tabular-nums">
+                      {parsedPreview.words.length} ta noyob so‘z → {parsedPreview.batches.length} ta batch (10 tadan)
+                    </span>
+                  </div>
+                  {parsedPreview.duplicateCount > 0 && (
+                    <span className="text-xs font-semibold text-[#C87A2B] dark:text-[#E0A458]">
+                      {parsedPreview.duplicateCount} ta takroriy olib tashlandi
+                    </span>
+                  )}
+                </div>
+
+                {parsedPreview.headerRemoved && (
+                  <div className="text-[11px] text-[#5E675D] dark:text-[#95A399]">
+                    Tozalangan header: <span className="font-jp font-semibold">{parsedPreview.headerRemoved}</span>
+                  </div>
+                )}
+
+                {parsedPreview.duplicates.length > 0 && (
+                  <div className="text-[11px] text-[#925413] dark:text-[#E0A458]">
+                    Takroriy so‘zlar:{' '}
+                    {parsedPreview.duplicates.map((d) => `${d.word} (${d.count}x)`).join(', ')}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto pt-1">
+                  {parsedPreview.words.map((word, idx) => (
+                    <span
+                      key={`${word}-${idx}`}
+                      className="px-2.5 py-1 rounded-lg bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] font-jp text-xs font-medium"
+                    >
+                      <span className="opacity-45 mr-1 tabular-nums">{idx + 1}.</span>
+                      {word}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 4. Start / Stop Buttons (Strict double-click lock) */}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={isImporting || (!rawInput.trim() && !parsedPreview)}
+                onClick={() => void handleStartImport()}
+                className="flex-1 py-3 px-4 rounded-xl bg-[#2F6F4E] hover:bg-[#255B3F] dark:bg-[#52B788] dark:hover:bg-[#68C99B] disabled:opacity-50 disabled:cursor-not-allowed text-white dark:text-[#0E1311] font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-all"
+              >
+                {isImporting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Import qilinmoqda...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4" />
+                    Card yaratishni boshlash
+                  </>
+                )}
+              </button>
+
+              {isImporting && (
+                <button
+                  type="button"
+                  onClick={() => abortControllerRef.current?.abort()}
+                  className="px-4 py-3 rounded-xl bg-[#c93b32] hover:bg-[#b23028] text-white font-bold text-xs inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  To‘xtatish
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 5. Batch Progress & Idempotent Resume Card */}
+          {activeSession && progress && (
+            <div className="zen-card rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/[0.09] p-4 sm:p-5 space-y-3.5 animate-pop-in">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <div className="text-sm font-bold flex items-center gap-2">
+                    {isImporting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin text-[#2F6F4E] dark:text-[#52B788]" />
+                        <span>Import qilinmoqda...</span>
+                      </>
+                    ) : activeSession.importRecord.status === 'completed' ? (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 text-[#2F6F4E] dark:text-[#52B788]" />
+                        <span>Import yakunlandi</span>
+                      </>
+                    ) : activeSession.importRecord.status === 'rate_limited' ? (
+                      <>
+                        <AlertTriangle className="w-4 h-4 text-[#C87A2B] dark:text-[#E0A458]" />
+                        <span>API limiti yetdi, keyinroq davom ettirish mumkin</span>
+                      </>
+                    ) : (
+                      <>
+                        <Layers className="w-4 h-4 text-[#C87A2B] dark:text-[#E0A458]" />
+                        <span>Dars: {activeSession.importRecord.lesson} (Davom ettirish mumkin)</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#5E675D] dark:text-[#95A399] tabular-nums space-x-3">
+                    <span>
+                      Batch {progress.currentBatch} / {progress.totalBatches}
+                    </span>
+                    <span>•</span>
+                    <span>
+                      {progress.readyCount} / {progress.totalWords} so‘z tayyor
+                    </span>
+                    <span>•</span>
+                    <span className="text-[#C87A2B] dark:text-[#E0A458] font-semibold">
+                      {progress.needsReviewCount} ta tekshirish kerak
+                    </span>
+                    <span>•</span>
+                    <span className="text-[#c93b32] dark:text-[#ff7a70] font-semibold">
+                      {progress.failedCount} ta xato
+                    </span>
+                  </div>
+                </div>
+
+                {incompleteBatchesCount > 0 && !isImporting && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResumeImport()}
+                    className="px-4 py-2 rounded-xl bg-[#C87A2B] hover:bg-[#B26A22] dark:bg-[#E0A458] text-white dark:text-[#0E1311] font-bold text-xs inline-flex items-center gap-1.5 shadow-sm"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    Davom ettirish ({incompleteBatchesCount} batch)
+                  </button>
+                )}
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
+                <div
+                  className="h-full bg-gradient-to-r from-[#2F6F4E] to-[#52B788] transition-all duration-300 rounded-full"
+                  style={{
+                    width: `${
+                      progress.totalWords > 0
+                        ? Math.max(
+                            4,
+                            Math.round((progress.completedWords / progress.totalWords) * 100)
+                          )
+                        : 0
+                    }%`,
+                  }}
+                />
+              </div>
+
+              {/* Per-batch status pills */}
+              <div className="flex flex-wrap gap-1.5">
+                {activeSession.batches.map((b) => {
+                  const style =
+                    b.status === 'completed'
+                      ? 'bg-[#2F6F4E]/15 dark:bg-[#52B788]/18 text-[#23543A] dark:text-[#52B788] border-[#2F6F4E]/30'
+                      : b.status === 'rate_limited'
+                        ? 'bg-[#C87A2B]/15 text-[#925413] dark:text-[#E0A458] border-[#C87A2B]/35'
+                        : b.status === 'failed'
+                          ? 'bg-[#c93b32]/14 text-[#a1261e] dark:text-[#ff7a70] border-[#c93b32]/35'
+                          : 'bg-black/[0.04] dark:bg-white/[0.06] text-[#5E675D] dark:text-[#95A399] border-transparent';
+
+                  return (
+                    <span
+                      key={b.id}
+                      title={b.lastError || b.status}
+                      className={`px-2 py-1 rounded-lg border text-[11px] font-semibold tabular-nums ${style}`}
+                    >
+                      B{b.batchIndex + 1} ({b.words.length}) • {b.status}
+                    </span>
+                  );
+                })}
+              </div>
+
+              {importError && (
+                <div className="p-3 rounded-2xl bg-[#c93b32]/10 border border-[#c93b32]/25 flex items-start gap-2 text-xs text-[#a1261e] dark:text-[#ff7a70]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <div className="space-y-1 flex-1">
+                    <div className="font-semibold">{importError}</div>
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="underline font-bold"
+                    >
+                      Server AI konfiguratsiyasini tekshirish
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {activeStudyCardsForSession.length > 0 && (
+                <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.08] flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowStudyCardsPreview((s) => !s)}
+                    className="text-xs font-semibold text-[#2F6F4E] dark:text-[#52B788] inline-flex items-center gap-1"
+                  >
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        showStudyCardsPreview ? 'rotate-180' : ''
+                      }`}
+                    />
+                    Lokal yaratilgan {activeStudyCardsForSession.length} ta Study Cards (6 xil format)
+                  </button>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPracticingStudyCards(true)}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#EDE9DF] dark:bg-[#1E2723] hover:bg-[#E2DDD0] dark:hover:bg-[#26332D] text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      <Play className="w-3.5 h-3.5 text-[#2F6F4E] dark:text-[#52B788]" />
+                      6 xil karta mashqi
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onGoStudy}
+                      className="px-3.5 py-1.5 rounded-xl bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311] text-xs font-bold inline-flex items-center gap-1"
+                    >
+                      Yo‘lga o‘tish
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {showStudyCardsPreview && activeStudyCardsForSession.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pt-1">
+                  {activeStudyCardsForSession.slice(0, 12).map((sc) => (
+                    <div
+                      key={sc.id}
+                      className="p-2.5 rounded-xl bg-[#EDE9DF]/65 dark:bg-[#101613] border border-black/[0.05] dark:border-white/[0.07] text-xs space-y-1"
+                    >
+                      <div className="font-bold text-[10px] uppercase tracking-wider text-[#2F6F4E] dark:text-[#52B788]">
+                        {String(sc.frontJson.promptLabel || sc.cardType)}
                       </div>
-                      <CopyButton text={`${c.kanji} (${c.reading}) — ${c.meaning}`} iconOnly />
+                      <div className="font-jp font-semibold">
+                        {String(
+                          sc.frontJson.word ||
+                            sc.frontJson.clozeJapanese ||
+                            sc.frontJson.kana ||
+                            ''
+                        )}
+                      </div>
+                      <div className="text-[#5E675D] dark:text-[#95A399]">
+                        Javob:{' '}
+                        {String(
+                          sc.backJson.meaningUz ||
+                            sc.backJson.missingWord ||
+                            sc.backJson.word ||
+                            sc.backJson.associationUz ||
+                            ''
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -560,36 +964,72 @@ export function AddWordsTab({
             </div>
           )}
 
-          <div className="flex gap-2">
-            <button
-              type="submit"
-              disabled={isBatchRunning}
-              className="flex-1 py-3 px-4 rounded-xl bg-[#2F6F4E] hover:bg-[#255B3F] dark:bg-[#52B788] dark:hover:bg-[#68C99B] disabled:opacity-60 text-white dark:text-[#0E1311] font-bold text-sm inline-flex items-center justify-center gap-2 shadow-sm transition-all"
-            >
-              {isBatchRunning ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  Yaratilmoqda...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="w-4 h-4" />
-                  Yaratish va Bo‘limga Qo‘shish
-                </>
-              )}
-            </button>
-            {isBatchRunning && (
-              <button
-                type="button"
-                onClick={() => abortRef.current?.abort()}
-                className="px-4 py-3 rounded-xl bg-[#c93b32] text-white font-semibold text-xs inline-flex items-center gap-1"
-              >
-                <Square className="w-3.5 h-3.5 fill-current" />
-                To‘xtatish
-              </button>
-            )}
-          </div>
-        </form>
+          {/* Needs Review Items Panel */}
+          {needsReviewItems.length > 0 && (
+            <div className="zen-card rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-[#C87A2B]/35 p-4 sm:p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-bold text-[#925413] dark:text-[#E0A458]">
+                <AlertTriangle className="w-4 h-4" />
+                Tekshirish kerak bo‘lgan so‘zlar ({needsReviewItems.length})
+              </div>
+              <div className="space-y-2.5">
+                {needsReviewItems.map((item) => {
+                  const draft = reviewDrafts[item.id] || {
+                    kana: item.kana,
+                    meaningUz: item.meaningUz,
+                  };
+                  return (
+                    <div
+                      key={item.id}
+                      className="p-3.5 rounded-2xl bg-[#EDE9DF]/65 dark:bg-[#101613] border border-black/[0.06] dark:border-white/[0.08] space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-jp text-lg font-bold">{item.word}</span>
+                        <span className="text-[11px] font-semibold tabular-nums text-[#C87A2B] dark:text-[#E0A458]">
+                          Ishonchlilik: {Math.round(item.confidence * 100)}%
+                        </span>
+                      </div>
+                      {item.note && (
+                        <p className="text-xs text-[#925413] dark:text-[#E0A458]">{item.note}</p>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          value={draft.kana}
+                          onChange={(e) =>
+                            setReviewDrafts((prev) => ({
+                              ...prev,
+                              [item.id]: { ...draft, kana: e.target.value },
+                            }))
+                          }
+                          placeholder="Kana o‘qilishi..."
+                          className="px-3 py-1.5 rounded-xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/10 font-jp text-xs"
+                        />
+                        <input
+                          value={draft.meaningUz}
+                          onChange={(e) =>
+                            setReviewDrafts((prev) => ({
+                              ...prev,
+                              [item.id]: { ...draft, meaningUz: e.target.value },
+                            }))
+                          }
+                          placeholder="O‘zbekcha ma’no..."
+                          className="px-3 py-1.5 rounded-xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.08] dark:border-white/10 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleApproveReviewItem(item)}
+                        className="px-3 py-1.5 rounded-xl bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#0E1311] text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Tasdiqlash & 6 ta karta yaratish
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* MODE 2: MANUAL SINGLE WORD CREATOR */}
@@ -602,7 +1042,7 @@ export function AddWordsTab({
             <div>
               <h2 className="text-base sm:text-lg font-bold tracking-tight">Qo‘lda karta qo‘shish</h2>
               <p className="text-xs text-[#5E675D] dark:text-[#95A399]">
-                Kanji kiritib, AI bilan avtomatik to‘ldirishingiz ham mumkin.
+                Kanji kiritib, Server AI bilan avtomatik to‘ldirishingiz mumkin.
               </p>
             </div>
             <button
@@ -614,7 +1054,7 @@ export function AddWordsTab({
               {isSingleGenerating ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5" />
               )}
               AI to‘ldirish
             </button>
@@ -630,7 +1070,7 @@ export function AddWordsTab({
                 onChange={(e) => setKanji(e.target.value)}
                 required
                 placeholder="Masalan: 桜"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 font-jp text-lg font-bold focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 font-jp text-lg font-bold focus:outline-none"
               />
             </div>
             <div>
@@ -641,7 +1081,7 @@ export function AddWordsTab({
                 value={reading}
                 onChange={(e) => setReading(e.target.value)}
                 placeholder="さくら"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 font-jp text-base focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 font-jp text-base focus:outline-none"
               />
             </div>
           </div>
@@ -656,7 +1096,7 @@ export function AddWordsTab({
                 onChange={(e) => setMeaning(e.target.value)}
                 required
                 placeholder="sakura, olcha guli"
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none"
               />
             </div>
             <div>
@@ -666,11 +1106,8 @@ export function AddWordsTab({
               <input
                 list="deck-suggestions"
                 value={singleDeck}
-                onChange={(e) => {
-                  singleDeckDirtyRef.current = true;
-                  setSingleDeck(e.target.value);
-                }}
-                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
+                onChange={(e) => setSingleDeck(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none"
               />
             </div>
           </div>
@@ -680,7 +1117,7 @@ export function AddWordsTab({
             value={mnemonic}
             onChange={(e) => setMnemonic(e.target.value)}
             placeholder="Mnemonika (eslab qolish hikoyasi)..."
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none"
           />
 
           <textarea
@@ -688,7 +1125,7 @@ export function AddWordsTab({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder="So‘z turkumi yoki izoh..."
-            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F6F4EE] dark:bg-[#101613] border border-black/[0.08] dark:border-white/10 text-sm focus:outline-none"
           />
 
           <div className="p-3.5 rounded-2xl bg-[#EDE9DF]/65 dark:bg-[#101613] border border-black/[0.06] dark:border-white/[0.08] space-y-2">
@@ -727,7 +1164,7 @@ export function AddWordsTab({
         </form>
       )}
 
-      {/* MODE 3: CURATED STARTER PACKS (OFFLINE READY) */}
+      {/* MODE 3: CURATED STARTER PACKS */}
       {mode === 'packs' && (
         <div className="space-y-3">
           <div className="zen-card rounded-3xl bg-[#FFFDF9] dark:bg-[#161D1A] border border-black/[0.07] dark:border-white/[0.08] p-5">
@@ -735,7 +1172,7 @@ export function AddWordsTab({
               Tayyor Zen To‘plamlari (Oflayn)
             </h2>
             <p className="text-xs text-[#5E675D] dark:text-[#95A399] mt-0.5">
-              Gemini API kalitisiz ham bir bosishda sinab ko‘rish uchun tabiiy gap va mnemonikali tayyor to‘plamlar.
+              Server API ulamasdan ham darhol sinab ko‘rish uchun tayyor to‘plamlar.
             </p>
           </div>
 
@@ -779,6 +1216,13 @@ export function AddWordsTab({
           <option key={d} value={d} />
         ))}
       </datalist>
+
+      {practicingStudyCards && (
+        <StudyCardsModal
+          studyCards={activeStudyCardsForSession}
+          onClose={() => setPracticingStudyCards(false)}
+        />
+      )}
     </div>
   );
 }
