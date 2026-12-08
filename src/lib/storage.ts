@@ -153,15 +153,15 @@ export function normalizeCard(raw: Card): Card {
 }
 
 export const DEFAULT_SETTINGS: UserSettings = {
-  ttsMode: 'auto',
+  ttsMode: 'webspeech',
   ttsVoice: 'Charon',
   ttsDeviceVoice: '',
   ttsSpeed: 1,
-  autoPlay: true,
+  autoPlay: false,
   showReading: true,
   theme: 'dark',
-  humorEnabled: true,
-  dailyGoalEnabled: true,
+  humorEnabled: false,
+  dailyGoalEnabled: false,
   dailyGoal: 20,
   testDirection: 'both',
   streakCount: 0,

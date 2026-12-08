@@ -1,31 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { User } from '@supabase/supabase-js';
-import { AchievementsTab } from './components/AchievementsTab';
 import { AddWordsTab } from './components/AddWordsTab';
 import { BottomNav } from './components/BottomNav';
 import { DictionaryTab } from './components/DictionaryTab';
 import { Header } from './components/Header';
+import { LessonSession } from './components/LessonSession';
 import { SettingsModal } from './components/SettingsModal';
-import { SkillPathTab } from './components/SkillPathTab';
+import { StudyTab } from './components/StudyTab';
 import { ToastContainer } from './components/ToastContainer';
-import {
-  applyProgressUpdate,
-  getLevelInfo,
-  ProgressMutationInput,
-} from './lib/gamification';
 import { applySm2Review, isCardDue, markCardLearned } from './lib/sm2';
 import {
-  createDefaultProgress,
   createUuid,
   DeletionTombstoneMap,
   ensureUuid,
-  getTodayDateString,
   loadCardsFallbackIdb,
   loadCardsSync,
   loadDeletedTombstonesFallbackIdb,
   loadDeletedTombstonesSync,
-  loadProgressFallbackIdb,
-  loadProgressSync,
   loadSettingsSync,
   mergeCards,
   normalizeCard,
@@ -34,7 +25,6 @@ import {
   requestPersistentStorage,
   saveCardsLocal,
   saveDeletedTombstones,
-  saveProgressLocal,
   saveSettingsLocal,
   updateStreakOnReview,
 } from './lib/storage';
@@ -53,19 +43,20 @@ import {
   ActiveTab,
   Card,
   ReviewRating,
+  StudyPhase,
   SyncState,
   ToastItem,
   UserSettings,
-  XpProgressState,
 } from './types';
 
 export function App() {
   const [cards, setCards] = useState<Card[]>(() => loadCardsSync());
   const [settings, setSettings] = useState<UserSettings>(() => loadSettingsSync());
-  const [progress, setProgress] = useState<XpProgressState>(() =>
-    loadProgressSync(loadCardsSync(), loadSettingsSync().streakCount)
-  );
-  const [activeTab, setActiveTab] = useState<ActiveTab>('path');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('test');
+  const [activeSession, setActiveSession] = useState<{
+    cardIds: string[];
+    phase: StudyPhase;
+  } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [syncState, setSyncState] = useState<SyncState>('local');
@@ -74,14 +65,12 @@ export function App() {
 
   const cardsRef = useRef<Card[]>(cards);
   const settingsRef = useRef<UserSettings>(settings);
-  const progressRef = useRef<XpProgressState>(progress);
   const tombstonesRef = useRef<DeletionTombstoneMap>(loadDeletedTombstonesSync());
   const syncInFlightRef = useRef(false);
   const pendingResyncUserRef = useRef<User | null>(null);
 
   cardsRef.current = cards;
   settingsRef.current = settings;
-  progressRef.current = progress;
 
   const notify = useCallback((type: ToastItem['type'], message: string) => {
     const id = createUuid();
@@ -120,14 +109,13 @@ export function App() {
     }
   }, [notify]);
 
-  // Recover cards/tombstones/progress from IndexedDB if localStorage was cleared
+  // Recover cards/tombstones from IndexedDB if localStorage was cleared
   useEffect(() => {
     requestPersistentStorage();
     void Promise.all([
       loadCardsFallbackIdb(),
       loadDeletedTombstonesFallbackIdb(),
-      loadProgressFallbackIdb(),
-    ]).then(([recoveredCards, recoveredTombstones, recoveredProgress]) => {
+    ]).then(([recoveredCards, recoveredTombstones]) => {
       if (Object.keys(recoveredTombstones).length > 0) {
         tombstonesRef.current = { ...recoveredTombstones, ...tombstonesRef.current };
         saveDeletedTombstones(tombstonesRef.current);
@@ -136,10 +124,6 @@ export function App() {
         const filtered = mergeCards(recoveredCards, [], tombstonesRef.current);
         cardsRef.current = filtered;
         setCards(filtered);
-      }
-      if (recoveredProgress && progressRef.current.totalXp === 0 && recoveredProgress.totalXp > 0) {
-        progressRef.current = recoveredProgress;
-        setProgress(recoveredProgress);
       }
     });
   }, []);
@@ -253,7 +237,6 @@ export function App() {
         }
 
         const localSettings = settingsRef.current;
-        let resolvedStreak = localSettings.streakCount;
         if (cloudSettings) {
           const cloudTime = new Date(cloudSettings.updatedAt || 0).getTime();
           const localTime = new Date(localSettings.updatedAt || 0).getTime();
@@ -265,7 +248,6 @@ export function App() {
                   ttsVoice: normalizeVoice(cloudSettings.ttsVoice),
                 }
               : localSettings;
-          resolvedStreak = mergedSettings.streakCount;
           settingsRef.current = mergedSettings;
           setSettings(mergedSettings);
           saveSettingsLocal(mergedSettings);
@@ -274,16 +256,6 @@ export function App() {
           }
         } else {
           await upsertCloudSettings(signedInUser, localSettings);
-        }
-
-        // Seed XP baseline cleanly if device had 0 XP before cloud cards synced
-        if (progressRef.current.totalXp === 0 && merged.length > 0) {
-          const seeded = createDefaultProgress(merged, resolvedStreak);
-          if (seeded.totalXp > 0) {
-            progressRef.current = seeded;
-            setProgress(seeded);
-            saveProgressLocal(seeded);
-          }
         }
 
         setSyncState('synced');
@@ -386,42 +358,6 @@ export function App() {
     [user, handleCloudSyncError]
   );
 
-  const todayReviewsCount = useMemo(() => {
-    return settings.lastStudyDate === getTodayDateString() ? settings.dailyReviews : 0;
-  }, [settings.lastStudyDate, settings.dailyReviews]);
-
-  const handleRecordProgress = useCallback(
-    (input: ProgressMutationInput) => {
-      const todayCount =
-        settingsRef.current.lastStudyDate === getTodayDateString()
-          ? settingsRef.current.dailyReviews
-          : 0;
-      const result = applyProgressUpdate(progressRef.current, input, {
-        cards: cardsRef.current,
-        streakCount: settingsRef.current.streakCount,
-        todayReviews: todayCount,
-      });
-      progressRef.current = result.nextProgress;
-      setProgress(result.nextProgress);
-      saveProgressLocal(result.nextProgress);
-
-      for (const q of result.newlyClaimedQuests) {
-        notify('humor', `Kunlik missiya bajarildi: ${q.title} (+${q.rewardXp} XP)!`);
-      }
-      for (const b of result.newlyUnlockedBadges) {
-        notify('success', `Yangi yutuq ochildi: ${b.title} (+${b.xpReward} XP)!`);
-      }
-    },
-    [notify]
-  );
-
-  const handleToggleFreePath = useCallback((enabled: boolean) => {
-    const next: XpProgressState = { ...progressRef.current, freePathMode: enabled };
-    progressRef.current = next;
-    setProgress(next);
-    saveProgressLocal(next);
-  }, []);
-
   const handleMarkLearned = useCallback(
     (cardId: string) => {
       const current = cardsRef.current;
@@ -495,13 +431,11 @@ export function App() {
     [commitCards]
   );
 
-  const handleQuickAddPack = useCallback(
-    (packCards: Card[], packTitle: string) => {
-      handleAddCards(packCards);
-      setActiveTab('path');
-      notify('success', `«${packTitle}» (${packCards.length} ta so‘z) yo‘lga qo‘shildi!`);
+  const handleAddCard = useCallback(
+    (card: Card) => {
+      handleAddCards([card]);
     },
-    [handleAddCards, notify]
+    [handleAddCards]
   );
 
   const handleUpdateCard = useCallback(
@@ -512,16 +446,6 @@ export function App() {
       notify('success', 'Karta yangilandi!');
     },
     [commitCards, notify]
-  );
-
-  const handleBulkUpdateCards = useCallback(
-    (updatedBatch: Card[]) => {
-      if (updatedBatch.length === 0) return;
-      const batchMap = new Map(updatedBatch.map((c) => [c.id, normalizeCard(c)]));
-      const nextCards = cardsRef.current.map((c) => batchMap.get(c.id) || c);
-      commitCards(nextCards, Array.from(batchMap.values()));
-    },
-    [commitCards]
   );
 
   const handleResetCard = useCallback(
@@ -657,7 +581,7 @@ export function App() {
       try {
         await speakJapanese({
           text,
-          ttsMode: cur.ttsMode,
+          ttsMode: 'webspeech',
           geminiVoice: cur.ttsVoice,
           deviceVoice: cur.ttsDeviceVoice,
           speed: cur.ttsSpeed,
@@ -688,114 +612,97 @@ export function App() {
     notify('info', 'Google hisobidan chiqildi.');
   }, [notify]);
 
-  const existingDecks = useMemo(() => {
-    const set = new Set(cards.map((c) => c.deck || 'Umumiy'));
-    if (set.size === 0) set.add('Asosiy');
-    return Array.from(set).sort();
-  }, [cards]);
-
   const dueCount = useMemo(() => {
     const now = Date.now();
     return cards.filter((c) => isCardDue(c, now)).length;
   }, [cards]);
 
-  const levelInfo = useMemo(() => getLevelInfo(progress.totalXp), [progress.totalXp]);
+  const handleTabChange = (tab: ActiveTab) => {
+    setActiveSession(null);
+    setActiveTab(tab);
+  };
 
   return (
-    <div className="min-h-screen flex flex-col pb-28 md:pb-10 zen-ambient">
+    <div className="min-h-screen flex flex-col pb-24 md:pb-10">
       <Header
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        totalCards={cards.length}
+        dueCount={dueCount}
         theme={settings.theme}
         onToggleTheme={() =>
           handleUpdateSettings({ theme: settings.theme === 'dark' ? 'light' : 'dark' })
         }
-        onOpenSettings={() => setSettingsOpen(true)}
-        activeTab={activeTab}
-        onChangeTab={setActiveTab}
-        dueCount={dueCount}
-        totalCount={cards.length}
         user={user}
         syncState={syncState}
-        syncError={syncError}
         onRetrySync={() => {
           if (user) void syncWithCloud(user);
         }}
-        streakCount={settings.streakCount}
-        totalXp={progress.totalXp}
-        levelNumber={levelInfo.current.level}
-        onSignIn={() => void handleGoogleSignIn()}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       <main className="flex-1 w-full max-w-4xl mx-auto px-3.5 sm:px-6 pt-5 pb-6">
-        {activeTab === 'path' && (
-          <SkillPathTab
+        {activeSession ? (
+          <LessonSession
             cards={cards}
+            cardIds={activeSession.cardIds}
+            initialPhase={activeSession.phase}
             settings={settings}
-            progress={progress}
-            todayReviews={todayReviewsCount}
-            onUpdateSettings={handleUpdateSettings}
-            onToggleFreePath={handleToggleFreePath}
-            onMarkLearned={handleMarkLearned}
+            onSpeak={handleSpeak}
             onReviewCard={handleReviewCard}
-            onRecordProgress={handleRecordProgress}
-            onSpeak={handleSpeak}
-            onQuickAddPack={handleQuickAddPack}
-            onGoAdd={() => setActiveTab('add')}
-            onOpenSettings={() => setSettingsOpen(true)}
-            hasGoogleUser={Boolean(user)}
-            onGoogleSignIn={() => void handleGoogleSignIn()}
+            onMarkLearned={handleMarkLearned}
+            onExit={() => setActiveSession(null)}
           />
-        )}
+        ) : (
+          <>
+            {activeTab === 'test' && (
+              <StudyTab
+                cards={cards}
+                settings={settings}
+                user={user}
+                onUpdateSettings={handleUpdateSettings}
+                onStartSession={(cardIds, phase) => setActiveSession({ cardIds, phase })}
+                onAddManual={() => setActiveTab('add')}
+                onSignInGoogle={() => void handleGoogleSignIn()}
+              />
+            )}
 
-        {activeTab === 'dictionary' && (
-          <DictionaryTab
-            cards={cards}
-            settings={settings}
-            onSpeak={handleSpeak}
-            onUpdateCard={handleUpdateCard}
-            onBulkUpdateCards={handleBulkUpdateCards}
-            onResetCard={handleResetCard}
-            onDeleteCard={handleDeleteCard}
-            onDeleteCards={handleDeleteCards}
-            onResetAllProgress={handleResetAllProgress}
-            onQuickAddPack={handleQuickAddPack}
-            onGoAdd={() => setActiveTab('add')}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onNotify={notify}
-            hasGoogleUser={Boolean(user)}
-            onGoogleSignIn={() => void handleGoogleSignIn()}
-          />
-        )}
+            {activeTab === 'dictionary' && (
+              <DictionaryTab
+                cards={cards}
+                onSpeak={handleSpeak}
+                onUpdateCard={handleUpdateCard}
+                onDeleteCard={handleDeleteCard}
+                onDeleteCards={handleDeleteCards}
+                onResetCardProgress={handleResetCard}
+                onResetAllProgress={handleResetAllProgress}
+                onGoToAdd={() => setActiveTab('add')}
+                onNotify={notify}
+              />
+            )}
 
-        {activeTab === 'add' && (
-          <AddWordsTab
-            existingCards={cards}
-            existingDecks={existingDecks}
-            user={user}
-            onAddCards={handleAddCards}
-            onGoStudy={() => setActiveTab('path')}
-            onNotify={notify}
-            onOpenSettings={() => setSettingsOpen(true)}
-          />
-        )}
-
-        {activeTab === 'achievements' && (
-          <AchievementsTab
-            cards={cards}
-            progress={progress}
-            streakCount={settings.streakCount}
-            todayReviews={todayReviewsCount}
-          />
+            {activeTab === 'add' && (
+              <AddWordsTab
+                existingCards={cards}
+                onAddCard={handleAddCard}
+                onGoToTest={() => setActiveTab('test')}
+                onNotify={notify}
+              />
+            )}
+          </>
         )}
       </main>
 
-      <BottomNav
-        activeTab={activeTab}
-        onChangeTab={setActiveTab}
-        dueCount={dueCount}
-        totalCount={cards.length}
-      />
+      {!activeSession && (
+        <BottomNav
+          activeTab={activeTab}
+          onTabChange={handleTabChange}
+          dueCount={dueCount}
+          totalCards={cards.length}
+        />
+      )}
 
       {settingsOpen && (
         <SettingsModal
@@ -810,7 +717,7 @@ export function App() {
           onUpdateSettings={handleUpdateSettings}
           onSignInGoogle={() => void handleGoogleSignIn()}
           onSignOutGoogle={() => void handleGoogleSignOut()}
-          onTestVoice={() => void handleSpeak('おはようございます。今日も一歩ずつ頑張りましょう。')}
+          onTestVoice={() => void handleSpeak('おはようございます')}
           onImportCards={handleImportCards}
           onNotify={notify}
           onClose={() => setSettingsOpen(false)}

@@ -4,32 +4,55 @@
 
 @layer base {
   :root {
-    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
-    --font-jp: 'Noto Sans JP', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif;
+    color-scheme: light;
+    --bg-primary: #F5F6F7;
+    --bg-card: #FFFFFF;
+    --bg-muted: #EBEDEF;
+    --text-primary: #141617;
+    --text-muted: #5F676B;
+    --accent: #2F6F4E;
   }
 
-  html {
-    font-family: var(--font-sans);
-    -webkit-tap-highlight-color: transparent;
-    overscroll-behavior-y: contain;
-    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  .dark {
+    color-scheme: dark;
+    --bg-primary: #141617;
+    --bg-card: #1B1E20;
+    --bg-muted: #101213;
+    --text-primary: #EEF1F2;
+    --text-muted: #8B9498;
+    --accent: #52B788;
   }
 
-  /* Calm Zen Garden: Washi & Bamboo (Light) / Moonlit Sumi Garden (Dark) */
   body {
-    @apply bg-[#F6F4EE] text-[#1E241E] dark:bg-[#0E1311] dark:text-[#EDF1EC] transition-colors duration-300;
+    @apply bg-[#F5F6F7] text-[#141617] dark:bg-[#141617] dark:text-[#EEF1F2] transition-colors duration-200;
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
 .font-jp {
-  font-family: var(--font-jp);
+  font-family: 'Noto Sans JP', 'Hiragino Kaku Gothic ProN', 'Yu Gothic', sans-serif;
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+/* Clean elevated card surface */
+.app-card {
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(20, 22, 23, 0.08);
+  box-shadow: 0 8px 24px -12px rgba(0, 0, 0, 0.08);
 }
 
-/* 3D Card Flip Utilities */
+.dark .app-card {
+  background: #1B1E20;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 30px -12px rgba(0, 0, 0, 0.45);
+}
+
+.app-glass {
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* 3D Flip Card Utilities */
 .perspective-1200 {
   perspective: 1200px;
 }
@@ -47,60 +70,10 @@
   transform: rotateY(180deg);
 }
 
-/* Zen Stone Card Surface */
-.zen-card {
-  box-shadow:
-    0 1px 2px rgba(30, 36, 30, 0.04),
-    0 10px 28px -14px rgba(30, 36, 30, 0.12);
-}
-
-.dark .zen-card {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.04),
-    0 14px 36px -14px rgba(0, 0, 0, 0.72);
-}
-
-/* Frosted Translucent Navigation Layer */
-.zen-glass {
-  backdrop-filter: blur(22px) saturate(1.4);
-  -webkit-backdrop-filter: blur(22px) saturate(1.4);
-}
-
-/* Subtle Zen Mist Ambient Glow */
-.zen-ambient {
-  background: radial-gradient(
-    ellipse 85% 42% at 50% -8%,
-    rgba(47, 111, 78, 0.11),
-    rgba(200, 122, 43, 0.04) 55%,
-    transparent 85%
-  );
-}
-
-.dark .zen-ambient {
-  background: radial-gradient(
-    ellipse 85% 42% at 50% -8%,
-    rgba(82, 183, 136, 0.13),
-    rgba(224, 164, 88, 0.05) 55%,
-    transparent 85%
-  );
-}
-
-/* Subtle Raked Gravel Pattern for Path Backdrop */
-.zen-sand-pattern {
-  background-image: radial-gradient(rgba(47, 111, 78, 0.09) 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-.dark .zen-sand-pattern {
-  background-image: radial-gradient(rgba(82, 183, 136, 0.1) 1px, transparent 1px);
-  background-size: 20px 20px;
-}
-
-/* Micro-animations */
 @keyframes popIn {
   0% {
     opacity: 0;
-    transform: scale(0.975) translateY(5px);
+    transform: scale(0.97) translateY(4px);
   }
   100% {
     opacity: 1;
@@ -108,13 +81,8 @@
   }
 }
 
-@keyframes zenPulse {
-  0%, 100% {
-    box-shadow: 0 0 0 0 rgba(82, 183, 136, 0.38);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgba(82, 183, 136, 0);
-  }
+.animate-pop-in {
+  animation: popIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 @keyframes cardSwipeOutLeft {
@@ -124,7 +92,7 @@
   }
   100% {
     opacity: 0;
-    transform: translateX(-64px) rotate(-3deg);
+    transform: translateX(-28px) rotate(-1.5deg);
   }
 }
 
@@ -135,72 +103,33 @@
   }
   100% {
     opacity: 0;
-    transform: translateX(64px) rotate(3deg);
+    transform: translateX(28px) rotate(1.5deg);
   }
-}
-
-@keyframes petalFall {
-  0% {
-    transform: translateY(-20px) rotate(0deg);
-    opacity: 1;
-  }
-  100% {
-    transform: translateY(160px) rotate(340deg);
-    opacity: 0;
-  }
-}
-
-.animate-pop-in {
-  animation: popIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-
-.animate-zen-pulse {
-  animation: zenPulse 2.4s ease-in-out infinite;
 }
 
 .animate-swipe-left {
-  animation: cardSwipeOutLeft 0.18s ease-in forwards;
+  animation: cardSwipeOutLeft 0.17s ease-in forwards;
 }
 
 .animate-swipe-right {
-  animation: cardSwipeOutRight 0.18s ease-in forwards;
+  animation: cardSwipeOutRight 0.17s ease-in forwards;
 }
 
-.animate-confetti {
-  animation: petalFall 1.9s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-pop-in,
-  .animate-zen-pulse,
-  .animate-swipe-left,
-  .animate-swipe-right,
-  .animate-confetti {
-    animation: none !important;
-  }
-  .zen-glass {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
-}
-
-/* Safe area padding for mobile */
-.pb-safe {
-  padding-bottom: max(0.6rem, env(safe-area-inset-bottom));
-}
-
-.pt-safe {
-  padding-top: max(0.35rem, env(safe-area-inset-top));
-}
-
-/* Clean Scrollbar */
+/* Custom sleek scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
-  @apply bg-black/15 dark:bg-white/15 rounded-full hover:bg-black/25 dark:hover:bg-white/25;
+  background: rgba(139, 148, 152, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(139, 148, 152, 0.45);
 }

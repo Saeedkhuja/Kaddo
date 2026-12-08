@@ -56,7 +56,7 @@ export interface UserSettings {
   updatedAt: string;
 }
 
-export type ActiveTab = 'path' | 'dictionary' | 'add' | 'achievements';
+export type ActiveTab = 'test' | 'dictionary' | 'add';
 
 export type SyncState = 'local' | 'syncing' | 'synced' | 'offline' | 'error';
 

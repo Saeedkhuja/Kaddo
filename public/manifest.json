@@ -1,18 +1,17 @@
 {
-  "name": "KotoZen — Yapon Tili & Kanji Bog‘i",
-  "short_name": "KotoZen",
-  "description": "Sokin Zen Bog‘i uslubida Skill Path darslar zanjiri, SM-2 takrorlash, 2 tomonlama test, Gemini AI va tezkor yaponcha ovoz.",
+  "name": "Kanji Kartalar",
+  "short_name": "Kanji",
+  "description": "Shaxsiy kanji kartalar qo‘shish va o‘zingizni test qilish uchun sodda ilova.",
   "start_url": "/",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#0E1311",
-  "theme_color": "#0E1311",
+  "background_color": "#141617",
+  "theme_color": "#141617",
+  "orientation": "portrait",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect width='192' height='192' rx='48' fill='%23141617'/%3E%3Ctext x='96' y='130' text-anchor='middle' font-size='100' font-family='serif' fill='%23EEF1F2'%3E%E6%BC%A2%3C/text%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml"
     }
   ]
 }
