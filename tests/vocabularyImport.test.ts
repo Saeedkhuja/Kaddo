@@ -6,7 +6,9 @@ import {
   classifyGeminiError,
 } from '../src/lib/geminiErrors.ts';
 import {
+  buildOpenAiChatCompletionsUrl,
   executeVocabularyBatch,
+  resolveServerAiConfig,
   resolveServerGeminiConfig,
 } from '../src/lib/geminiServerCore.ts';
 import { runImportBatches } from '../src/lib/importOrchestrator.ts';
@@ -497,6 +499,7 @@ test('10. Frontend source & built bundle NEVER contain GEMINI_API_KEY or @google
     const content = fs.readFileSync(filePath, 'utf8');
     assert.equal(content.includes('GoogleGenAI'), false, `GoogleGenAI leaked in ${filePath}`);
     assert.equal(content.includes('VITE_GEMINI'), false, `VITE_GEMINI leaked in ${filePath}`);
+    assert.equal(content.includes('VITE_AI_API_KEY'), false, `VITE_AI_API_KEY leaked in ${filePath}`);
     assert.equal(/AIza[0-9A-Za-z_-]{20,}/.test(content), false, `API key literal in ${filePath}`);
   }
 
@@ -509,11 +512,160 @@ test('10. Frontend source & built bundle NEVER contain GEMINI_API_KEY or @google
         false,
         `Direct Gemini endpoint leaked in client bundle ${jf}`
       );
+      assert.equal(bundle.includes('process.env.GEMINI_API_KEY'), false, `Server env read in ${jf}`);
+      assert.equal(bundle.includes('process.env.AI_API_KEY'), false, `Server env read in ${jf}`);
+      assert.equal(bundle.includes('import.meta.env.VITE_GEMINI'), false, `VITE_GEMINI in ${jf}`);
+      assert.equal(bundle.includes('import.meta.env.VITE_AI_API_KEY'), false, `VITE_AI_API_KEY in ${jf}`);
       assert.equal(
         /AIza[0-9A-Za-z_-]{20,}/.test(bundle),
         false,
         `API key leaked in client bundle ${jf}`
       );
+      assert.equal(
+        /\bsk-(?:or-v1-)?[0-9A-Za-z_-]{16,}/.test(bundle),
+        false,
+        `Router secret key leaked in client bundle ${jf}`
+      );
     }
+  }
+});
+
+import http from 'node:http';
+
+test('12. OmniRoute config & URL normalization + OpenAI-compatible /v1/chat/completions batch generation', async () => {
+  const omniCfg = resolveServerAiConfig((name) => {
+    if (name === 'AI_BASE_URL') return 'http://127.0.0.1:20128/v1';
+    if (name === 'AI_API_KEY') return 'sk-omni-test-secret-123456';
+    if (name === 'AI_MODEL') return 'auto';
+    return undefined;
+  });
+  assert.equal(omniCfg.provider, 'omniroute');
+  assert.equal(omniCfg.model, 'auto');
+  assert.equal(
+    buildOpenAiChatCompletionsUrl('http://127.0.0.1:20128'),
+    'http://127.0.0.1:20128/v1/chat/completions'
+  );
+  assert.equal(
+    buildOpenAiChatCompletionsUrl('https://openrouter.ai/api/v1/'),
+    'https://openrouter.ai/api/v1/chat/completions'
+  );
+
+  // Ensure sk- keys are redacted in error diagnostics
+  const keyErr = classifyGeminiError(
+    Object.assign(new Error('Incorrect API key sk-omni-secretvalue999999'), { status: 401 })
+  );
+  assert.equal(keyErr.code, 'invalid_api_key');
+  assert.equal(keyErr.message.includes('sk-omni'), false);
+
+  // Spin up a local mock OmniRoute OpenAI-compatible server and route /api/generate-vocabulary through it
+  let seenAuth = '';
+  let seenModel = '';
+  const server = http.createServer((req, res) => {
+    if (req.url !== '/v1/chat/completions' || req.method !== 'POST') {
+      res.statusCode = 404;
+      res.end();
+      return;
+    }
+    seenAuth = String(req.headers.authorization || '');
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const parsedBody = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+        model: string;
+        messages: Array<{ role: string; content: string }>;
+      };
+      seenModel = parsedBody.model;
+      const words = ['完了', '手続き', '返却'];
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: makeMockGeminiResponse(words),
+              },
+            },
+          ],
+        })
+      );
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  const mockBaseUrl = `http://127.0.0.1:${address.port}/v1`;
+
+  const envMap: Record<string, string | undefined> = {
+    AI_PROVIDER: 'omniroute',
+    AI_BASE_URL: mockBaseUrl,
+    AI_API_KEY: 'sk-omni-local-secret-987654321',
+    AI_MODEL: 'auto',
+  };
+
+  try {
+    // Health check should report provider='omniroute' and model='auto' without leaking key
+    const healthReq = Readable.from([JSON.stringify({ action: 'health' })]) as Readable & {
+      method?: string;
+    };
+    healthReq.method = 'POST';
+    let healthBody = '';
+    const healthRes = new Writable({
+      write(chunk, _enc, cb) {
+        healthBody += chunk.toString();
+        cb();
+      },
+    }) as Writable & { statusCode: number; setHeader: () => void };
+    healthRes.statusCode = 200;
+    healthRes.setHeader = () => undefined;
+    await handleGenerateVocabularyNodeRequest(
+      healthReq as never,
+      healthRes as never,
+      (n) => envMap[n]
+    );
+    const healthJson = JSON.parse(healthBody) as Record<string, unknown>;
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.provider, 'omniroute');
+    assert.equal(healthJson.model, 'auto');
+    assert.equal(healthBody.includes('sk-omni'), false);
+
+    // Batch generation via mock OmniRoute
+    const batchReq = Readable.from([
+      JSON.stringify({
+        action: 'generate_batch',
+        importId: 'omni-import-1',
+        lesson: '1',
+        words: ['完了', '手続き', '返却'],
+      }),
+    ]) as Readable & { method?: string };
+    batchReq.method = 'POST';
+    let batchBody = '';
+    const batchRes = new Writable({
+      write(chunk, _enc, cb) {
+        batchBody += chunk.toString();
+        cb();
+      },
+    }) as Writable & { statusCode: number; writableEnded: boolean; setHeader: () => void };
+    batchRes.statusCode = 200;
+    batchRes.setHeader = () => undefined;
+    await handleGenerateVocabularyNodeRequest(
+      batchReq as never,
+      batchRes as never,
+      (n) => envMap[n]
+    );
+    const batchJson = JSON.parse(batchBody) as {
+      ok: boolean;
+      items: VocabularyItem[];
+      model: string;
+    };
+    assert.equal(batchJson.ok, true);
+    assert.equal(batchJson.items.length, 3);
+    assert.equal(batchJson.items[0].word, '完了');
+    assert.equal(seenAuth, 'Bearer sk-omni-local-secret-987654321');
+    assert.equal(seenModel, 'auto');
+    assert.equal(batchBody.includes('sk-omni'), false);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });

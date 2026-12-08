@@ -120,11 +120,103 @@ function deterministicUuid(seed: string): string {
 function sanitizeDetail(raw: string, maxLen = 240): string {
   const cleaned = String(raw || '')
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/\bsk-(?:or-v1-)?[0-9A-Za-z_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[0-9A-Za-z._-]+/gi, 'Bearer [REDACTED]')
     .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned) return '';
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 3)}...` : cleaned;
+}
+
+const OPENAI_JSON_STRUCTURE_HINT = `
+JSON FORMATI (QAT'IY SHABLON):
+{
+  "items": [
+    {
+      "word": "...",
+      "kana": "...",
+      "romaji": "...",
+      "meaningUz": "...",
+      "kanjiParts": [{ "kanji": "...", "meaningUz": "..." }],
+      "associationUz": "...",
+      "exampleJapanese": "...",
+      "exampleKana": "...",
+      "exampleUz": "...",
+      "status": "ready",
+      "confidence": 0.95,
+      "note": ""
+    }
+  ]
+}`;
+
+function buildOpenAiChatCompletionsUrl(baseUrl: string): string {
+  const trimmed = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return 'http://127.0.0.1:20128/v1/chat/completions';
+  if (trimmed.endsWith('/chat/completions')) return trimmed;
+  if (trimmed.endsWith('/v1')) return `${trimmed}/chat/completions`;
+  return `${trimmed}/v1/chat/completions`;
+}
+
+function extractOpenAiContent(json: Record<string, unknown>): string {
+  const choices = Array.isArray(json.choices) ? json.choices : [];
+  const first = choices[0] as
+    | {
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }>;
+        };
+      }
+    | undefined;
+  const content = first?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part?.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text as string)
+      .join('');
+  }
+  return '';
+}
+
+function resolveEdgeAiConfig() {
+  const rawProvider = (Deno.env.get('AI_PROVIDER') || '').trim().toLowerCase();
+  const baseUrlRaw = (Deno.env.get('AI_BASE_URL') || '').trim();
+  const aiApiKey = (Deno.env.get('AI_API_KEY') || '').trim();
+  const geminiApiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim();
+  const aiModel = (Deno.env.get('AI_MODEL') || '').trim();
+  const geminiModel = (Deno.env.get('GEMINI_MODEL') || '').trim();
+
+  const useOpenAiCompatible =
+    rawProvider !== 'gemini' &&
+    Boolean(
+      baseUrlRaw ||
+        rawProvider === 'omniroute' ||
+        rawProvider === 'openrouter' ||
+        rawProvider === 'openai' ||
+        rawProvider === 'openai-compatible'
+    );
+
+  if (useOpenAiCompatible) {
+    let provider = 'openai-compatible';
+    if (rawProvider === 'openrouter' || baseUrlRaw.toLowerCase().includes('openrouter.ai')) {
+      provider = 'openrouter';
+    } else if (rawProvider === 'omniroute' || baseUrlRaw.includes('20128')) {
+      provider = 'omniroute';
+    }
+    const baseUrl =
+      baseUrlRaw ||
+      (provider === 'openrouter' ? 'https://openrouter.ai/api/v1' : 'http://127.0.0.1:20128/v1');
+    const apiKey = aiApiKey || geminiApiKey;
+    const model = aiModel || geminiModel || (provider === 'omniroute' ? 'auto' : DEFAULT_FALLBACK_MODEL);
+    return { provider, baseUrl, apiKey, model };
+  }
+
+  return {
+    provider: 'gemini',
+    baseUrl: '',
+    apiKey: geminiApiKey,
+    model: geminiModel || aiModel || DEFAULT_FALLBACK_MODEL,
+  };
 }
 
 function classifyError(status: number | null, rawText: string, modelName: string) {
@@ -434,8 +526,7 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  const apiKey = (Deno.env.get('GEMINI_API_KEY') || '').trim();
-  const model = (Deno.env.get('GEMINI_MODEL') || '').trim() || DEFAULT_FALLBACK_MODEL;
+  const { provider, baseUrl, apiKey, model } = resolveEdgeAiConfig();
 
   let body: Record<string, unknown>;
   try {
@@ -461,7 +552,7 @@ Deno.serve(async (req: Request) => {
         message: 'Supabase Edge Function Secret da GEMINI_API_KEY sozlanmagan.',
       });
     }
-    return jsonResponse({ ok: true, configured: true, model });
+    return jsonResponse({ ok: true, configured: true, provider, model });
   }
 
   if (!apiKey) {
@@ -501,29 +592,68 @@ Deno.serve(async (req: Request) => {
     const timer = setTimeout(() => controller.abort(), 45_000);
 
     try {
-      const res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
-        body: JSON.stringify({
-          model,
-          input: prompt,
-          system_instruction: VOCABULARY_SYSTEM_INSTRUCTION,
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: VOCABULARY_RESPONSE_SCHEMA,
+      const isOpenAiCompatible = provider !== 'gemini';
+      let res: Response;
+      if (isOpenAiCompatible) {
+        const endpoint = buildOpenAiChatCompletionsUrl(baseUrl);
+        const makeBody = (withFormat: boolean) =>
+          JSON.stringify({
+            model,
+            temperature: 0.2,
+            ...(withFormat ? { response_format: { type: 'json_object' } } : {}),
+            messages: [
+              { role: 'system', content: `${VOCABULARY_SYSTEM_INSTRUCTION}\n${OPENAI_JSON_STRUCTURE_HINT}` },
+              { role: 'user', content: prompt },
+            ],
+          });
+        res = await fetch(endpoint, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
           },
-          generation_config: {
-            max_output_tokens: 8192,
-            ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+          body: makeBody(true),
+        });
+        if (!res.ok && res.status === 400) {
+          const previewErr = await res.clone().text().catch(() => '');
+          if (previewErr.toLowerCase().includes('response_format')) {
+            res = await fetch(endpoint, {
+              method: 'POST',
+              signal: controller.signal,
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiKey}`,
+              },
+              body: makeBody(false),
+            });
+          }
+        }
+      } else {
+        res = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
           },
-        }),
-      });
+          body: JSON.stringify({
+            model,
+            input: prompt,
+            system_instruction: VOCABULARY_SYSTEM_INSTRUCTION,
+            store: false,
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: VOCABULARY_RESPONSE_SCHEMA,
+            },
+            generation_config: {
+              max_output_tokens: 8192,
+              ...(thinkingLevel ? { thinking_level: thinkingLevel } : {}),
+            },
+          }),
+        });
+      }
       clearTimeout(timer);
 
       if (!res.ok) {
@@ -531,6 +661,7 @@ Deno.serve(async (req: Request) => {
         const info = classifyError(res.status, errText, model);
         lastErrorInfo = info;
         console.error('[edge/generate-vocabulary] upstream error:', {
+          provider,
           model,
           status: res.status,
           code: info.code,
@@ -550,7 +681,9 @@ Deno.serve(async (req: Request) => {
       }
 
       const json = (await res.json()) as Record<string, unknown>;
-      const rawText = extractOutputTextFromInteraction(json).trim();
+      const rawText = (
+        isOpenAiCompatible ? extractOpenAiContent(json) : extractOutputTextFromInteraction(json)
+      ).trim();
       if (!rawText || rawText.startsWith('```')) {
         const info = classifyError(null, 'invalid_json', model);
         return jsonResponse({

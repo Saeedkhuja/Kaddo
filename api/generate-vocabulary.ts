@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   executeVocabularyBatch,
-  resolveServerGeminiConfig,
+  resolveServerAiConfig,
 } from '../src/lib/geminiServerCore.ts';
 import { classifyGeminiError, sanitizeErrorDetail } from '../src/lib/geminiErrors.ts';
 
@@ -49,16 +49,24 @@ export async function handleGenerateVocabularyNodeRequest(
 
   const action = String(body.action || 'generate_batch');
 
+  const configuredModelHint =
+    (envLookup('AI_MODEL') || envLookup('GEMINI_MODEL') || '').trim();
+
   if (action === 'health') {
     try {
-      const cfg = resolveServerGeminiConfig(envLookup);
-      sendJson(res, 200, { ok: true, configured: true, model: cfg.model });
+      const cfg = resolveServerAiConfig(envLookup);
+      sendJson(res, 200, {
+        ok: true,
+        configured: true,
+        provider: cfg.provider,
+        model: cfg.model,
+      });
     } catch (err) {
-      const info = classifyGeminiError(err, envLookup('GEMINI_MODEL') || '');
+      const info = classifyGeminiError(err, configuredModelHint);
       sendJson(res, 200, {
         ok: false,
         configured: false,
-        model: envLookup('GEMINI_MODEL') || '',
+        model: configuredModelHint,
         errorCode: info.code,
         message: info.message,
       });
@@ -68,9 +76,9 @@ export async function handleGenerateVocabularyNodeRequest(
 
   let cfg;
   try {
-    cfg = resolveServerGeminiConfig(envLookup);
+    cfg = resolveServerAiConfig(envLookup);
   } catch (err) {
-    const info = classifyGeminiError(err, envLookup('GEMINI_MODEL') || '');
+    const info = classifyGeminiError(err, configuredModelHint);
     sendJson(res, 200, {
       ok: false,
       errorCode: info.code,

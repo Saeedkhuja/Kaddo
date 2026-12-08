@@ -19,6 +19,7 @@ export interface GeneratedCardData {
 export interface ServerAiHealthResult {
   ok: boolean;
   configured: boolean;
+  provider?: string;
   model: string;
   message?: string;
   errorCode?: string;
@@ -40,7 +41,34 @@ async function invokeServerEndpoint<T>(
     typeof window !== 'undefined' &&
     (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-  // Prefer Supabase Edge Function when configured (unless Edge Function is unavailable and local server handles /api)
+  // When running locally (e.g. Vite dev/preview with local OmniRoute or .env.local),
+  // prefer the local /api/generate-vocabulary server if it is configured.
+  if (isLocalHost) {
+    try {
+      const localRes = await fetch('/api/generate-vocabulary', {
+        method: 'POST',
+        signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (localRes.ok) {
+        const parsed = (await localRes.json().catch(() => null)) as Record<string, unknown> | null;
+        if (
+          parsed &&
+          typeof parsed.ok === 'boolean' &&
+          parsed.errorCode !== 'missing_server_config'
+        ) {
+          return parsed as T;
+        }
+      }
+    } catch (err) {
+      if (signal?.aborted) {
+        throw new CancelledError();
+      }
+    }
+  }
+
+  // Prefer Supabase Edge Function when configured (unless Edge Function is unavailable and /api handles it)
   if (client) {
     try {
       const { data: sessionData } = await client.auth.getSession();

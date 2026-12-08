@@ -262,7 +262,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 font-semibold text-sm">
                 <ShieldCheck className="w-4 h-4 text-[#2F6F4E] dark:text-[#52B788]" />
-                Server Gemini AI Himoyasi
+                Server AI Himoyasi (Gemini / OmniRoute)
               </div>
               <button
                 type="button"
@@ -276,9 +276,9 @@ export function SettingsModal({
             </div>
 
             <p className="text-xs text-[#5E675D] dark:text-[#95A399] leading-relaxed">
-              <code className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">GEMINI_API_KEY</code> va{' '}
-              <code className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">GEMINI_MODEL</code> faqat serverda
-              (Supabase Edge Function Secret / Server Env) saqlanadi. Brauzer va ma’lumotlar bazasiga chiqarilmaydi.
+              <code className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">GEMINI_API_KEY</code> /{' '}
+              <code className="px-1 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08]">AI_API_KEY</code> va model
+              faqat serverda (Supabase Secret / Server Env / OmniRoute) saqlanadi. Brauzer va bazaga chiqarilmaydi.
             </p>
 
             {serverHealth && (
@@ -297,7 +297,9 @@ export function SettingsModal({
                 <div>
                   {serverHealth.ok ? (
                     <span>
-                      Server AI tayyor. Faol model: <strong>{serverHealth.model}</strong>
+                      Server AI tayyor
+                      {serverHealth.provider ? ` (${serverHealth.provider})` : ''}. Faol model:{' '}
+                      <strong>{serverHealth.model}</strong>
                     </span>
                   ) : (
                     <span>{serverHealth.message}</span>

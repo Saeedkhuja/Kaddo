@@ -41,6 +41,8 @@ export class GeminiClassifiedError extends Error {
 export function sanitizeErrorDetail(raw: string, maxLen = 240): string {
   const cleaned = String(raw || '')
     .replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/\bsk-(?:or-v1-)?[0-9A-Za-z_-]{8,}/g, '[REDACTED_KEY]')
+    .replace(/Bearer\s+[0-9A-Za-z._-]+/gi, 'Bearer [REDACTED]')
     .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]')
     .replace(/\s+/g, ' ')
     .trim();
@@ -82,7 +84,7 @@ export function classifyGeminiError(
     return {
       code: 'missing_server_config',
       message:
-        'Serverda GEMINI_API_KEY sozlanmagan. Uni Supabase Edge Function Secret yoki server environment variable ga qo‘shing.',
+        'Serverda GEMINI_API_KEY sozlanmagan. Uni Supabase Edge Function Secret yoki server environment variable ga qo‘shing (yoki OmniRoute uchun AI_BASE_URL + AI_API_KEY kiriting).',
       retryable: false,
       isRateLimit: false,
       status,
@@ -106,13 +108,15 @@ export function classifyGeminiError(
   if (
     lower.includes('api key not valid') ||
     lower.includes('api_key_invalid') ||
+    lower.includes('invalid api key') ||
+    lower.includes('incorrect api key') ||
     (status === 400 && (lower.includes('api key') || lower.includes('api_key'))) ||
     status === 401
   ) {
     return {
       code: 'invalid_api_key',
       message:
-        'API key noto‘g‘ri. Yangi Google AI Studio loyihasidagi GEMINI_API_KEY qiymatini tekshiring.',
+        'API key noto‘g‘ri. Serverdagi GEMINI_API_KEY yoki AI_API_KEY qiymatini tekshiring.',
       retryable: false,
       isRateLimit: false,
       status,
