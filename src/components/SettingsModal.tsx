@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { User } from '@supabase/supabase-js';
 import {
   AlertCircle,
-  ArrowLeftRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -18,7 +17,7 @@ import {
 import { copyToClipboard } from '../lib/clipboard';
 import { getSupabaseConfig, saveSupabaseOverride } from '../lib/supabase';
 import { getJapaneseDeviceVoices } from '../lib/tts';
-import { Card, SyncState, TestDirection, UserSettings } from '../types';
+import { Card, SyncState, UserSettings } from '../types';
 
 interface SettingsModalProps {
   settings: UserSettings;
@@ -214,47 +213,6 @@ export function SettingsModal({
                 </button>
               </div>
             )}
-          </section>
-
-          {/* Test Settings */}
-          <section className="p-4 rounded-2xl bg-white dark:bg-[#1B1E20] border border-black/[0.06] dark:border-white/[0.08] space-y-3">
-            <div className="flex items-center gap-2">
-              <ArrowLeftRight className="w-4 h-4 text-[#2F6F4E] dark:text-[#52B788]" />
-              <h3 className="font-semibold text-sm">Test sozlamalari</h3>
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  { id: 'kanji_to_meaning', label: 'Kanji → Uzb' },
-                  { id: 'meaning_to_kanji', label: 'Uzb → Kanji' },
-                  { id: 'both', label: 'Aralash' },
-                ] as { id: TestDirection; label: string }[]
-              ).map((dir) => (
-                <button
-                  key={dir.id}
-                  type="button"
-                  onClick={() => onUpdateSettings({ testDirection: dir.id })}
-                  className={`py-2 px-2 rounded-xl text-xs font-medium border transition-all ${
-                    settings.testDirection === dir.id
-                      ? 'bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#141617] border-transparent'
-                      : 'bg-black/[0.03] dark:bg-[#141617] border-black/[0.06] dark:border-white/[0.08] text-[#5F676B] dark:text-[#8B9498]'
-                  }`}
-                >
-                  {dir.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs font-medium">Karta oldida kana ko‘rsatish</span>
-              <input
-                type="checkbox"
-                checked={settings.showReading}
-                onChange={(e) => onUpdateSettings({ showReading: e.target.checked })}
-                className="w-4 h-4 accent-[#2F6F4E] dark:accent-[#52B788]"
-              />
-            </div>
           </section>
 
           {/* Voice / Audio */}

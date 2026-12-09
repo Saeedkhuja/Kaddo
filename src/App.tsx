@@ -660,9 +660,7 @@ export function App() {
             {activeTab === 'test' && (
               <StudyTab
                 cards={cards}
-                settings={settings}
                 user={user}
-                onUpdateSettings={handleUpdateSettings}
                 onStartSession={(cardIds, phase) => setActiveSession({ cardIds, phase })}
                 onAddManual={() => setActiveTab('add')}
                 onSignInGoogle={() => void handleGoogleSignIn()}

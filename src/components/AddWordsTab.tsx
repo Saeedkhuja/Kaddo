@@ -1,7 +1,16 @@
 import { FormEvent, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Check, Plus } from 'lucide-react';
+import {
+  extractKanjiChars,
+  getUniqueDecks,
+  KanjiMnemonicPart,
+  serializeKanjiMnemonics,
+} from '../lib/mnemonic';
 import { createUuid, normalizeCard } from '../lib/storage';
 import { Card } from '../types';
+import { DeckPicker } from './DeckPicker';
+import { KanjiMnemonicEditor } from './KanjiMnemonicEditor';
+import { UzbMnemonicInput } from './UzbMnemonicInput';
 
 interface AddWordsTabProps {
   existingCards: Card[];
@@ -10,14 +19,26 @@ interface AddWordsTabProps {
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
 }
 
+function makeEmptyPart(kanji = '', text = ''): KanjiMnemonicPart {
+  return {
+    id: `kp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    kanji,
+    text,
+  };
+}
+
 export function AddWordsTab({
   existingCards,
   onAddCard,
   onGoToTest,
   onNotify,
 }: AddWordsTabProps) {
+  const existingDecks = useMemo(() => getUniqueDecks(existingCards), [existingCards]);
+
+  const [deck, setDeck] = useState('Asosiy');
   const [kanji, setKanji] = useState('');
-  const [kanjiMnemonic, setKanjiMnemonic] = useState('');
+  const [kanjiParts, setKanjiParts] = useState<KanjiMnemonicPart[]>(() => [makeEmptyPart()]);
+  const [manualStructure, setManualStructure] = useState(false);
   const [kana, setKana] = useState('');
   const [uzbMnemonic, setUzbMnemonic] = useState('');
   const [uzbMeaning, setUzbMeaning] = useState('');
@@ -30,6 +51,26 @@ export function AddWordsTab({
     if (!trimmed) return false;
     return existingCards.some((c) => c.kanji.trim().toLowerCase() === trimmed);
   }, [kanji, existingCards]);
+
+  const handleKanjiChange = (nextValue: string) => {
+    setKanji(nextValue);
+    if (manualStructure) return;
+
+    const chars = extractKanjiChars(nextValue);
+    if (chars.length === 0) {
+      setKanjiParts((prev) => [makeEmptyPart('', prev[0]?.text || '')]);
+      return;
+    }
+
+    setKanjiParts((prev) => {
+      const existingByKanji = new Map(
+        prev.filter((p) => p.kanji).map((p) => [p.kanji, p.text])
+      );
+      return chars.map((ch, idx) =>
+        makeEmptyPart(ch, existingByKanji.get(ch) ?? (idx === 0 && !prev[0]?.kanji ? prev[0]?.text || '' : ''))
+      );
+    });
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -45,11 +86,11 @@ export function AddWordsTab({
     const newCard = normalizeCard({
       id: createUuid(),
       kanji: k,
-      note: kanjiMnemonic.trim(),
+      note: serializeKanjiMnemonics(kanjiParts),
       reading: kana.trim(),
       mnemonic: uzbMnemonic.trim(),
       meaning: m,
-      deck: 'Asosiy',
+      deck: deck.trim() || 'Asosiy',
       status: 'new',
       interval: 0,
       easeFactor: 2.5,
@@ -64,12 +105,13 @@ export function AddWordsTab({
 
     onAddCard(newCard);
     setKanji('');
-    setKanjiMnemonic('');
+    setKanjiParts([makeEmptyPart()]);
+    setManualStructure(false);
     setKana('');
     setUzbMnemonic('');
     setUzbMeaning('');
     setAddedSessionCount((c) => c + 1);
-    onNotify('success', `«${k}» kartasi qo‘shildi.`);
+    onNotify('success', `«${k}» (${newCard.deck}) kartasi qo‘shildi.`);
     kanjiInputRef.current?.focus();
   };
 
@@ -83,7 +125,7 @@ export function AddWordsTab({
           <div>
             <h1 className="text-lg font-bold tracking-tight">Karta qo‘shish</h1>
             <p className="text-xs text-[#5F676B] dark:text-[#8B9498]">
-              Kartangiz ma’lumotlarini kiriting
+              Muhim joylarni belgilab <span className="font-semibold">Ctrl+B</span> bilan ajrating
             </p>
           </div>
 
@@ -100,6 +142,9 @@ export function AddWordsTab({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Deck */}
+          <DeckPicker decks={existingDecks} value={deck} onChange={setDeck} />
+
           {/* 1. Kanji */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
@@ -117,26 +162,18 @@ export function AddWordsTab({
               id="card-kanji"
               autoFocus
               value={kanji}
-              onChange={(e) => setKanji(e.target.value)}
-              placeholder="Masalan: 火 yoki 食べる"
+              onChange={(e) => handleKanjiChange(e.target.value)}
+              placeholder="Masalan: 火山 yoki 食べる"
               className={`${inputClass} font-jp text-lg font-bold`}
             />
           </div>
 
-          {/* 2. Kanji mnemonic */}
-          <div>
-            <label htmlFor="card-kanji-mnemonic" className="block text-xs font-semibold mb-1.5">
-              Kanji mnemonic
-            </label>
-            <textarea
-              id="card-kanji-mnemonic"
-              rows={2}
-              value={kanjiMnemonic}
-              onChange={(e) => setKanjiMnemonic(e.target.value)}
-              placeholder="Kanji shakli yoki qismlari..."
-              className={inputClass}
-            />
-          </div>
+          {/* 2. Kanji mnemonic (per kanji part) */}
+          <KanjiMnemonicEditor
+            parts={kanjiParts}
+            onChange={setKanjiParts}
+            onManualStructureChange={() => setManualStructure(true)}
+          />
 
           {/* 3. Kana */}
           <div>
@@ -147,25 +184,13 @@ export function AddWordsTab({
               id="card-kana"
               value={kana}
               onChange={(e) => setKana(e.target.value)}
-              placeholder="Masalan: ひ yoki たべる"
+              placeholder="Masalan: かざん yoki たべる"
               className={`${inputClass} font-jp`}
             />
           </div>
 
-          {/* 4. Uzb mnemonic */}
-          <div>
-            <label htmlFor="card-uzb-mnemonic" className="block text-xs font-semibold mb-1.5">
-              Uzb mnemonic
-            </label>
-            <textarea
-              id="card-uzb-mnemonic"
-              rows={2}
-              value={uzbMnemonic}
-              onChange={(e) => setUzbMnemonic(e.target.value)}
-              placeholder="O‘zbekcha eslab qolish hikoyasi..."
-              className={inputClass}
-            />
-          </div>
+          {/* 4. Uzb mnemonic (with highlight shortcut) */}
+          <UzbMnemonicInput value={uzbMnemonic} onChange={setUzbMnemonic} />
 
           {/* 5. Uzb tarjima */}
           <div>
@@ -176,7 +201,7 @@ export function AddWordsTab({
               id="card-uzb-tarjima"
               value={uzbMeaning}
               onChange={(e) => setUzbMeaning(e.target.value)}
-              placeholder="Masalan: olov yoki yemoq"
+              placeholder="Masalan: vulqon yoki yemoq"
               className={inputClass}
             />
           </div>

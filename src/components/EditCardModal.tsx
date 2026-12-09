@@ -1,22 +1,46 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
+import {
+  extractKanjiChars,
+  KanjiMnemonicPart,
+  parseKanjiMnemonics,
+  serializeKanjiMnemonics,
+} from '../lib/mnemonic';
 import { Card } from '../types';
+import { DeckPicker } from './DeckPicker';
+import { KanjiMnemonicEditor } from './KanjiMnemonicEditor';
+import { UzbMnemonicInput } from './UzbMnemonicInput';
 
 interface EditCardModalProps {
   card: Card;
+  existingDecks: string[];
   onSave: (updated: Card) => void;
   onNotify: (type: 'success' | 'error' | 'info', message: string) => void;
   onClose: () => void;
 }
 
+function initialPartsForCard(card: Card): KanjiMnemonicPart[] {
+  const parsed = parseKanjiMnemonics(card.note);
+  if (parsed.length > 0) return parsed;
+  const chars = extractKanjiChars(card.kanji);
+  if (chars.length > 0) {
+    return chars.map((ch, idx) => ({ id: `init-${idx}`, kanji: ch, text: '' }));
+  }
+  return [{ id: 'init-0', kanji: '', text: '' }];
+}
+
 export function EditCardModal({
   card,
+  existingDecks,
   onSave,
   onNotify,
   onClose,
 }: EditCardModalProps) {
+  const [deck, setDeck] = useState(card.deck || 'Asosiy');
   const [kanji, setKanji] = useState(card.kanji);
-  const [kanjiMnemonic, setKanjiMnemonic] = useState(card.note || '');
+  const [kanjiParts, setKanjiParts] = useState<KanjiMnemonicPart[]>(() =>
+    initialPartsForCard(card)
+  );
   const [kana, setKana] = useState(card.reading);
   const [uzbMnemonic, setUzbMnemonic] = useState(card.mnemonic || '');
   const [uzbMeaning, setUzbMeaning] = useState(card.meaning);
@@ -38,8 +62,9 @@ export function EditCardModal({
 
     onSave({
       ...card,
+      deck: deck.trim() || 'Asosiy',
       kanji: kanji.trim(),
-      note: kanjiMnemonic.trim(),
+      note: serializeKanjiMnemonics(kanjiParts),
       reading: kana.trim(),
       mnemonic: uzbMnemonic.trim(),
       meaning: uzbMeaning.trim(),
@@ -73,6 +98,8 @@ export function EditCardModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-3.5">
+          <DeckPicker decks={existingDecks} value={deck} onChange={setDeck} />
+
           <div>
             <label className="block text-xs font-semibold mb-1">
               Kanji <span className="text-[#c93b32]">*</span>
@@ -84,15 +111,7 @@ export function EditCardModal({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold mb-1">Kanji mnemonic</label>
-            <textarea
-              rows={2}
-              value={kanjiMnemonic}
-              onChange={(e) => setKanjiMnemonic(e.target.value)}
-              className={inputClass}
-            />
-          </div>
+          <KanjiMnemonicEditor parts={kanjiParts} onChange={setKanjiParts} />
 
           <div>
             <label className="block text-xs font-semibold mb-1">Kana</label>
@@ -103,15 +122,11 @@ export function EditCardModal({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold mb-1">Uzb mnemonic</label>
-            <textarea
-              rows={2}
-              value={uzbMnemonic}
-              onChange={(e) => setUzbMnemonic(e.target.value)}
-              className={inputClass}
-            />
-          </div>
+          <UzbMnemonicInput
+            id="edit-uzb-mnemonic"
+            value={uzbMnemonic}
+            onChange={setUzbMnemonic}
+          />
 
           <div>
             <label className="block text-xs font-semibold mb-1">

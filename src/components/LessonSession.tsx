@@ -4,15 +4,13 @@ import {
   Check,
   CheckCircle2,
   ChevronLeft,
-  PenTool,
   RotateCcw,
   RotateCw,
   Volume2,
-  X,
 } from 'lucide-react';
 import { applySm2Review, formatIntervalUz } from '../lib/sm2';
 import { Card, ReviewRating, StudyPhase, UserSettings } from '../types';
-import { KanjiSketchPad } from './KanjiSketchPad';
+import { MnemonicDisplay } from './MnemonicDisplay';
 
 interface LessonSessionProps {
   cards: Card[];
@@ -23,31 +21,6 @@ interface LessonSessionProps {
   onReviewCard: (cardId: string, rating: ReviewRating) => void;
   onMarkLearned: (cardId: string) => void;
   onExit: () => void;
-}
-
-interface TestQueueItem {
-  id: string;
-  direction: 'kanji_to_meaning' | 'meaning_to_kanji';
-}
-
-function buildTestItems(
-  cardIds: string[],
-  direction: UserSettings['testDirection']
-): TestQueueItem[] {
-  const items: TestQueueItem[] = [];
-  cardIds.forEach((id, idx) => {
-    if (direction === 'kanji_to_meaning') {
-      items.push({ id, direction: 'kanji_to_meaning' });
-    } else if (direction === 'meaning_to_kanji') {
-      items.push({ id, direction: 'meaning_to_kanji' });
-    } else {
-      items.push({
-        id,
-        direction: idx % 2 === 0 ? 'kanji_to_meaning' : 'meaning_to_kanji',
-      });
-    }
-  });
-  return items;
 }
 
 export function LessonSession({
@@ -73,32 +46,23 @@ export function LessonSession({
   const [learnHistory, setLearnHistory] = useState<string[]>([]);
   const [learnDone, setLearnDone] = useState(0);
 
-  const [testQueue, setTestQueue] = useState<TestQueueItem[]>(() =>
-    initialPhase === 'test' ? buildTestItems(cardIds, settings.testDirection) : []
+  const [testQueue, setTestQueue] = useState<string[]>(() =>
+    initialPhase === 'test' ? [...cardIds] : []
   );
   const [testDone, setTestDone] = useState(0);
-  const [missedItems, setMissedItems] = useState<TestQueueItem[]>([]);
+  const [missedIds, setMissedIds] = useState<string[]>([]);
 
   const [isFlipped, setIsFlipped] = useState(false);
   const [swipeAnim, setSwipeAnim] = useState<'left' | 'right' | null>(null);
-  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
-  const [quizOutcome, setQuizOutcome] = useState<'correct' | 'wrong' | null>(null);
-  const [typedKanji, setTypedKanji] = useState('');
-  const [writeChecked, setWriteChecked] = useState<'exact' | 'wrong' | null>(null);
-  const [showSketchPad, setShowSketchPad] = useState(false);
-  const [correctCount, setCorrectCount] = useState(0);
+  const [goodCount, setGoodCount] = useState(0);
 
   const spokenKeyRef = useRef('');
 
-  const activeLearnId = phase === 'learn' ? learnQueue[0] : undefined;
-  const activeTestItem = phase === 'test' ? testQueue[0] : undefined;
-  const currentCard = useMemo(() => {
-    const id = phase === 'learn' ? activeLearnId : activeTestItem?.id;
-    return id ? cardMap.get(id) : undefined;
-  }, [phase, activeLearnId, activeTestItem, cardMap]);
-
-  const currentDirection: 'kanji_to_meaning' | 'meaning_to_kanji' =
-    phase === 'learn' ? 'kanji_to_meaning' : activeTestItem?.direction || 'kanji_to_meaning';
+  const activeId = phase === 'learn' ? learnQueue[0] : testQueue[0];
+  const currentCard = useMemo(
+    () => (activeId ? cardMap.get(activeId) : undefined),
+    [activeId, cardMap]
+  );
 
   const isSessionFinished =
     (phase === 'learn' && learnQueue.length === 0) ||
@@ -113,49 +77,15 @@ export function LessonSession({
     ? 100
     : Math.min(100, Math.round((doneCount / totalCount) * 100));
 
-  // Auto-play pronunciation if enabled
+  // Auto-play only on card back so front stays strictly Kanji-only
   useEffect(() => {
-    if (!currentCard || !settings.autoPlay) return;
-    if (phase === 'test' && currentDirection === 'meaning_to_kanji' && !isFlipped) {
-      return;
-    }
-    const key = `${phase}:${currentCard.id}:${isFlipped ? 'b' : 'f'}`;
+    if (!currentCard || !settings.autoPlay || !isFlipped) return;
+    const key = `${phase}:${currentCard.id}:back`;
     if (spokenKeyRef.current === key) return;
     spokenKeyRef.current = key;
     const text = currentCard.reading || currentCard.kanji;
     if (text) onSpeak(text);
-  }, [currentCard, phase, currentDirection, isFlipped, settings.autoPlay, onSpeak]);
-
-  // Multiple choice distractors for kanji_to_meaning
-  const choiceOptions = useMemo(() => {
-    if (
-      phase !== 'test' ||
-      currentDirection !== 'kanji_to_meaning' ||
-      !currentCard ||
-      cards.length < 3
-    ) {
-      return [] as { id: string; meaning: string }[];
-    }
-
-    const others = cards
-      .filter((c) => c.id !== currentCard.id && c.meaning.trim() !== currentCard.meaning.trim())
-      .sort((a, b) => {
-        const ha = (a.kanji.charCodeAt(0) + currentCard.kanji.charCodeAt(0)) % 13;
-        const hb = (b.kanji.charCodeAt(0) + currentCard.kanji.charCodeAt(0)) % 13;
-        return ha - hb;
-      })
-      .slice(0, 3);
-
-    const combined = [currentCard, ...others];
-    const seed = currentCard.id.charCodeAt(0) + currentCard.kanji.length;
-    return combined
-      .map((item, idx) => ({
-        item,
-        order: ((idx + 1) * (seed + 7)) % 19,
-      }))
-      .sort((a, b) => a.order - b.order)
-      .map(({ item }) => ({ id: item.id, meaning: item.meaning }));
-  }, [phase, currentDirection, currentCard, cards]);
+  }, [currentCard, phase, isFlipped, settings.autoPlay, onSpeak]);
 
   const intervalPreviews = useMemo(() => {
     if (!currentCard) return { 1: 'Qayta', 2: '1 kun', 3: '1 kun', 4: '4 kun' };
@@ -170,42 +100,12 @@ export function LessonSession({
   const resetInteraction = useCallback(() => {
     setIsFlipped(false);
     setSwipeAnim(null);
-    setSelectedChoice(null);
-    setQuizOutcome(null);
-    setTypedKanji('');
-    setWriteChecked(null);
     spokenKeyRef.current = '';
   }, []);
 
   const flipCard = useCallback((next?: boolean) => {
     setIsFlipped((prev) => (typeof next === 'boolean' ? next : !prev));
   }, []);
-
-  const handleSelectChoice = useCallback(
-    (optionId: string) => {
-      if (!currentCard || isFlipped || selectedChoice) return;
-      const isCorrect = optionId === currentCard.id;
-      setSelectedChoice(optionId);
-      setQuizOutcome(isCorrect ? 'correct' : 'wrong');
-      if (isCorrect) setCorrectCount((c) => c + 1);
-      setTimeout(() => setIsFlipped(true), 220);
-    },
-    [currentCard, isFlipped, selectedChoice]
-  );
-
-  const handleCheckWritten = useCallback(() => {
-    if (!currentCard || isFlipped) return;
-    const input = typedKanji.trim().replace(/\s+/g, '');
-    const target = currentCard.kanji.trim().replace(/\s+/g, '');
-    if (input) {
-      const exact = input === target;
-      setWriteChecked(exact ? 'exact' : 'wrong');
-      if (exact) setCorrectCount((c) => c + 1);
-    } else {
-      setWriteChecked(null);
-    }
-    setIsFlipped(true);
-  }, [currentCard, isFlipped, typedKanji]);
 
   const handleLearnNext = useCallback(
     (deferToEnd: boolean) => {
@@ -243,48 +143,28 @@ export function LessonSession({
 
   const handleRateTest = useCallback(
     (rating: ReviewRating) => {
-      if (!currentCard || !activeTestItem || swipeAnim) return;
-      if (!quizOutcome && writeChecked !== 'exact' && rating >= 3) {
-        setCorrectCount((c) => c + 1);
+      if (!currentCard || swipeAnim) return;
+      if (rating >= 3) {
+        setGoodCount((c) => c + 1);
       }
       setSwipeAnim(rating === 1 ? 'left' : 'right');
       setTimeout(() => {
         onReviewCard(currentCard.id, rating);
         if (rating === 1) {
-          setMissedItems((prev) => [...prev, activeTestItem]);
+          setMissedIds((prev) => [...prev, currentCard.id]);
         }
         setTestQueue((prev) => prev.slice(1));
         setTestDone((d) => d + 1);
         resetInteraction();
       }, 170);
     },
-    [
-      currentCard,
-      activeTestItem,
-      swipeAnim,
-      quizOutcome,
-      writeChecked,
-      onReviewCard,
-      resetInteraction,
-    ]
+    [currentCard, swipeAnim, onReviewCard, resetInteraction]
   );
 
-  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onExit();
-        return;
-      }
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-      ) {
-        if (e.key === 'Enter' && currentDirection === 'meaning_to_kanji' && !isFlipped) {
-          e.preventDefault();
-          handleCheckWritten();
-        }
         return;
       }
       if (isSessionFinished) return;
@@ -312,23 +192,21 @@ export function LessonSession({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     onExit,
-    currentDirection,
     isFlipped,
     isSessionFinished,
     phase,
     flipCard,
-    handleCheckWritten,
     handleLearnNext,
     handleLearnPrev,
     handleRateTest,
   ]);
 
-  const restartTest = (items?: TestQueueItem[]) => {
+  const restartTest = (ids?: string[]) => {
     setPhase('test');
-    setTestQueue(items || buildTestItems(cardIds, settings.testDirection));
+    setTestQueue(ids ? [...ids] : [...cardIds]);
     setTestDone(0);
-    setMissedItems([]);
-    setCorrectCount(0);
+    setMissedIds([]);
+    setGoodCount(0);
     resetInteraction();
   };
 
@@ -346,7 +224,7 @@ export function LessonSession({
             </h2>
             <p className="text-xs text-[#5F676B] dark:text-[#8B9498] mt-1">
               {phase === 'test'
-                ? `${testDone} ta kartadan ${correctCount} tasi to‘g‘ri topildi.`
+                ? `${testDone} ta kartadan ${goodCount} tasi eslandi.`
                 : `${learnDone} ta karta ko‘rib chiqildi.`}
             </p>
           </div>
@@ -362,14 +240,14 @@ export function LessonSession({
               </button>
             )}
 
-            {phase === 'test' && missedItems.length > 0 && (
+            {phase === 'test' && missedIds.length > 0 && (
               <button
                 type="button"
-                onClick={() => restartTest(missedItems)}
+                onClick={() => restartTest(missedIds)}
                 className="w-full py-3 rounded-xl bg-[#2F6F4E] hover:bg-[#255B3F] dark:bg-[#52B788] dark:hover:bg-[#65C799] text-white dark:text-[#141617] font-bold text-sm flex items-center justify-center gap-1.5"
               >
                 <RotateCcw className="w-4 h-4" />
-                Xato qilinganlarni qaytarish ({missedItems.length})
+                Qayta ko‘rish ({missedIds.length})
               </button>
             )}
 
@@ -394,6 +272,8 @@ export function LessonSession({
       </div>
     );
   }
+
+  const cardDeck = (currentCard.deck || 'Asosiy').trim() || 'Asosiy';
 
   return (
     <div className="max-w-lg mx-auto space-y-4">
@@ -440,134 +320,27 @@ export function LessonSession({
           onClick={() => {
             if (!isFlipped) flipCard(true);
           }}
-          className={`relative w-full min-h-[360px] transition-transform duration-500 preserve-3d cursor-pointer ${
+          className={`relative w-full min-h-[340px] transition-transform duration-500 preserve-3d cursor-pointer ${
             isFlipped ? 'rotate-y-180' : ''
           }`}
         >
-          {/* FRONT SIDE */}
-          <div className="backface-hidden app-card rounded-3xl p-6 sm:p-7 min-h-[360px] flex flex-col justify-between">
+          {/* FRONT SIDE: ONLY KANJI */}
+          <div className="backface-hidden app-card rounded-3xl p-6 sm:p-7 min-h-[340px] flex flex-col justify-between">
             <div className="flex items-center justify-between text-[11px] font-medium text-[#5F676B] dark:text-[#8B9498]">
-              <span>
-                {phase === 'learn'
-                  ? 'Kanji'
-                  : currentDirection === 'kanji_to_meaning'
-                  ? 'Tarjimasini toping'
-                  : 'Kanjini eslang'}
+              <span>Kanji</span>
+              <span className="px-2 py-0.5 rounded-md bg-black/[0.05] dark:bg-[#101213] border border-black/[0.05] dark:border-white/[0.06]">
+                {cardDeck}
               </span>
-              {(currentDirection === 'kanji_to_meaning' || phase === 'learn') && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSpeak(currentCard.reading || currentCard.kanji);
-                  }}
-                  className="w-8 h-8 rounded-lg bg-black/[0.05] dark:bg-[#101213] flex items-center justify-center hover:text-[#2F6F4E] dark:hover:text-[#52B788]"
-                  title="Eshitish"
-                >
-                  <Volume2 className="w-4 h-4" />
-                </button>
-              )}
             </div>
 
-            {currentDirection === 'kanji_to_meaning' || phase === 'learn' ? (
-              <div className="my-auto py-4 text-center space-y-3">
-                <div className="font-jp font-bold text-5xl sm:text-6xl tracking-tight text-[#141617] dark:text-[#EEF1F2]">
-                  {currentCard.kanji}
-                </div>
-
-                {settings.showReading && currentCard.reading && (
-                  <div className="font-jp text-lg text-[#5F676B] dark:text-[#8B9498]">
-                    {currentCard.reading}
-                  </div>
-                )}
-
-                {phase === 'test' && choiceOptions.length >= 2 && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="grid grid-cols-1 gap-2 pt-4 text-left"
-                  >
-                    {choiceOptions.map((opt) => {
-                      const picked = selectedChoice === opt.id;
-                      const isTarget = opt.id === currentCard.id;
-                      let btnStyle =
-                        'bg-[#F5F6F7] dark:bg-[#101213] border-black/[0.08] dark:border-white/[0.08] hover:border-[#2F6F4E]/50 dark:hover:border-[#52B788]/50';
-                      if (selectedChoice) {
-                        if (isTarget) {
-                          btnStyle =
-                            'bg-[#2F6F4E]/15 dark:bg-[#52B788]/20 border-[#2F6F4E] dark:border-[#52B788] text-[#2F6F4E] dark:text-[#52B788]';
-                        } else if (picked) {
-                          btnStyle =
-                            'bg-[#c93b32]/15 border-[#c93b32] text-[#c93b32]';
-                        }
-                      }
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSelectChoice(opt.id)}
-                          disabled={Boolean(selectedChoice)}
-                          className={`w-full px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors flex items-center justify-between ${btnStyle}`}
-                        >
-                          <span>{opt.meaning}</span>
-                          {selectedChoice && isTarget && <Check className="w-4 h-4 shrink-0" />}
-                          {selectedChoice && picked && !isTarget && (
-                            <X className="w-4 h-4 shrink-0" />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+            <div className="my-auto py-6 text-center">
+              <div className="font-jp font-bold text-6xl sm:text-7xl tracking-tight text-[#141617] dark:text-[#EEF1F2]">
+                {currentCard.kanji}
               </div>
-            ) : (
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="my-auto py-3 space-y-4 text-center"
-              >
-                <div>
-                  <div className="text-2xl sm:text-3xl font-bold text-[#141617] dark:text-[#EEF1F2]">
-                    {currentCard.meaning}
-                  </div>
-                  {currentCard.reading && (
-                    <div className="font-jp text-base text-[#2F6F4E] dark:text-[#52B788] mt-1">
-                      {currentCard.reading}
-                    </div>
-                  )}
-                </div>
+            </div>
 
-                <div className="space-y-2 text-left">
-                  <div className="flex gap-2">
-                    <input
-                      value={typedKanji}
-                      onChange={(e) => setTypedKanji(e.target.value)}
-                      placeholder="Kanji yozing (ixtiyoriy)..."
-                      className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.08] dark:border-white/[0.08] font-jp text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCheckWritten}
-                      className="px-4 py-2.5 rounded-xl bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#141617] text-xs font-bold shrink-0"
-                    >
-                      Ochish
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowSketchPad((s) => !s)}
-                    className="text-xs font-medium text-[#5F676B] dark:text-[#8B9498] hover:text-[#141617] dark:hover:text-[#EEF1F2] inline-flex items-center gap-1"
-                  >
-                    <PenTool className="w-3.5 h-3.5" />
-                    {showSketchPad ? 'Taxtani yopish' : 'Qo‘lda chizib ko‘rish'}
-                  </button>
-
-                  {showSketchPad && <KanjiSketchPad resetTrigger={currentCard.id} />}
-                </div>
-              </div>
-            )}
-
-            <div className="text-center text-[11px] text-[#5F676B] dark:text-[#8B9498] pt-2">
-              Javobni ko‘rish uchun kartani bosing (yoki Space)
+            <div className="text-center text-[11px] text-[#5F676B] dark:text-[#8B9498]">
+              Javobni ko‘rish uchun bosing (Space)
             </div>
           </div>
 
@@ -577,17 +350,22 @@ export function LessonSession({
               e.stopPropagation();
               flipCard(false);
             }}
-            className="backface-hidden rotate-y-180 app-card rounded-3xl p-6 sm:p-7 min-h-[360px] flex flex-col justify-between absolute inset-0 overflow-y-auto"
+            className="backface-hidden rotate-y-180 app-card rounded-3xl p-6 sm:p-7 min-h-[340px] flex flex-col justify-between absolute inset-0 overflow-y-auto"
           >
             <div className="space-y-4">
               {/* Header row */}
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <div className="font-jp font-bold text-4xl text-[#141617] dark:text-[#EEF1F2]">
-                    {currentCard.kanji}
+                  <div className="flex items-center gap-2">
+                    <span className="font-jp font-bold text-4xl text-[#141617] dark:text-[#EEF1F2]">
+                      {currentCard.kanji}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-black/[0.05] dark:bg-[#101213] text-[11px] font-medium text-[#5F676B] dark:text-[#8B9498]">
+                      {cardDeck}
+                    </span>
                   </div>
                   {currentCard.reading && (
-                    <div className="font-jp text-base text-[#2F6F4E] dark:text-[#52B788] mt-0.5">
+                    <div className="font-jp text-base text-[#2F6F4E] dark:text-[#52B788] mt-1">
                       {currentCard.reading}
                     </div>
                   )}
@@ -606,29 +384,6 @@ export function LessonSession({
                 </button>
               </div>
 
-              {/* Outcome pill if answered */}
-              {(quizOutcome || writeChecked) && (
-                <div
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold ${
-                    quizOutcome === 'correct' || writeChecked === 'exact'
-                      ? 'bg-[#2F6F4E]/15 dark:bg-[#52B788]/15 text-[#2F6F4E] dark:text-[#52B788]'
-                      : 'bg-[#c93b32]/15 text-[#c93b32]'
-                  }`}
-                >
-                  {quizOutcome === 'correct' || writeChecked === 'exact' ? (
-                    <>
-                      <Check className="w-3.5 h-3.5" />
-                      To‘g‘ri topdingiz
-                    </>
-                  ) : (
-                    <>
-                      <X className="w-3.5 h-3.5" />
-                      To‘g‘ri javobni eslab qoling
-                    </>
-                  )}
-                </div>
-              )}
-
               {/* Uzb tarjima */}
               <div className="p-3.5 rounded-2xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.06] dark:border-white/[0.07]">
                 <span className="block text-[11px] font-medium text-[#5F676B] dark:text-[#8B9498] mb-0.5">
@@ -639,29 +394,11 @@ export function LessonSession({
                 </div>
               </div>
 
-              {/* Kanji mnemonic */}
-              {currentCard.note && (
-                <div className="p-3.5 rounded-2xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.06] dark:border-white/[0.07]">
-                  <span className="block text-[11px] font-semibold text-[#2F6F4E] dark:text-[#52B788] mb-0.5">
-                    Kanji mnemonic
-                  </span>
-                  <p className="text-sm leading-relaxed text-[#141617] dark:text-[#EEF1F2]">
-                    {currentCard.note}
-                  </p>
-                </div>
-              )}
-
-              {/* Uzb mnemonic */}
-              {currentCard.mnemonic && (
-                <div className="p-3.5 rounded-2xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.06] dark:border-white/[0.07]">
-                  <span className="block text-[11px] font-semibold text-[#C87A2B] dark:text-[#E0A458] mb-0.5">
-                    Uzb mnemonic
-                  </span>
-                  <p className="text-sm leading-relaxed text-[#141617] dark:text-[#EEF1F2]">
-                    {currentCard.mnemonic}
-                  </p>
-                </div>
-              )}
+              {/* Kanji mnemonic (separated rows) & Uzb mnemonic (highlighted) */}
+              <MnemonicDisplay
+                kanjiNote={currentCard.note}
+                uzbMnemonic={currentCard.mnemonic}
+              />
             </div>
 
             <div className="text-center text-[11px] text-[#5F676B] dark:text-[#8B9498] pt-3">

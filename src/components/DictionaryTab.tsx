@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckSquare,
   ChevronDown,
+  Folder,
   Pencil,
   Plus,
   RotateCcw,
@@ -12,10 +13,12 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { getUniqueDecks, parseKanjiMnemonics } from '../lib/mnemonic';
 import { formatIntervalUz, isCardDue } from '../lib/sm2';
 import { Card } from '../types';
 import { CopyButton } from './CopyButton';
 import { EditCardModal } from './EditCardModal';
+import { MnemonicDisplay } from './MnemonicDisplay';
 
 type StatusFilter = 'all' | 'new' | 'learned';
 type SortMode = 'newest' | 'due' | 'alpha';
@@ -44,6 +47,7 @@ export function DictionaryTab({
   onNotify,
 }: DictionaryTabProps) {
   const [query, setQuery] = useState('');
+  const [deckFilter, setDeckFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [sortMode, setSortMode] = useState<SortMode>('newest');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -54,9 +58,22 @@ export function DictionaryTab({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
+  const decks = useMemo(() => getUniqueDecks(cards), [cards]);
+
+  const deckCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of cards) {
+      const d = (c.deck || 'Asosiy').trim() || 'Asosiy';
+      map.set(d, (map.get(d) || 0) + 1);
+    }
+    return map;
+  }, [cards]);
+
   const filteredCards = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = cards.filter((card) => {
+      const cardDeck = (card.deck || 'Asosiy').trim() || 'Asosiy';
+      if (deckFilter !== 'ALL' && cardDeck !== deckFilter) return false;
       if (statusFilter === 'new' && card.status !== 'new') return false;
       if (statusFilter === 'learned' && card.status === 'new') return false;
       if (!q) return true;
@@ -64,6 +81,7 @@ export function DictionaryTab({
         card.kanji.toLowerCase().includes(q) ||
         card.reading.toLowerCase().includes(q) ||
         card.meaning.toLowerCase().includes(q) ||
+        cardDeck.toLowerCase().includes(q) ||
         (card.note && card.note.toLowerCase().includes(q)) ||
         (card.mnemonic && card.mnemonic.toLowerCase().includes(q))
       );
@@ -82,7 +100,7 @@ export function DictionaryTab({
       }
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
-  }, [cards, query, statusFilter, sortMode]);
+  }, [cards, deckFilter, query, statusFilter, sortMode]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
@@ -122,7 +140,7 @@ export function DictionaryTab({
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Kanji, kana, tarjima yoki mnemonika qidirish..."
+              placeholder="Kanji, kana, tarjima, deck yoki mnemonika..."
               className="w-full pl-9 pr-8 py-2 rounded-xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.08] dark:border-white/[0.08] text-sm focus:outline-none focus:ring-2 focus:ring-[#2F6F4E] dark:focus:ring-[#52B788]"
             />
             {query && (
@@ -165,12 +183,46 @@ export function DictionaryTab({
           </div>
         </div>
 
+        {/* Deck Filter Pills */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <Folder className="w-3.5 h-3.5 text-[#5F676B] dark:text-[#8B9498] shrink-0" />
+          <button
+            type="button"
+            onClick={() => setDeckFilter('ALL')}
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition-colors ${
+              deckFilter === 'ALL'
+                ? 'bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#141617]'
+                : 'bg-black/[0.04] dark:bg-[#101213] text-[#5F676B] dark:text-[#8B9498]'
+            }`}
+          >
+            Barcha deck ({cards.length})
+          </button>
+          {decks.map((d) => {
+            const count = deckCounts.get(d) || 0;
+            if (count === 0 && d !== deckFilter) return null;
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => setDeckFilter(d)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition-colors ${
+                  deckFilter === d
+                    ? 'bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#141617]'
+                    : 'bg-black/[0.04] dark:bg-[#101213] text-[#5F676B] dark:text-[#8B9498]'
+                }`}
+              >
+                {d} ({count})
+              </button>
+            );
+          })}
+        </div>
+
         {/* Status Filters + Summary */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             {(
               [
-                { id: 'all', label: `Barchasi (${cards.length})` },
+                { id: 'all', label: `Hammasi (${filteredCards.length})` },
                 { id: 'new', label: 'Yangi' },
                 { id: 'learned', label: 'O‘rganilgan' },
               ] as { id: StatusFilter; label: string }[]
@@ -181,7 +233,7 @@ export function DictionaryTab({
                 onClick={() => setStatusFilter(f.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   statusFilter === f.id
-                    ? 'bg-[#2F6F4E] dark:bg-[#52B788] text-white dark:text-[#141617]'
+                    ? 'bg-black/[0.09] dark:bg-white/[0.12] text-[#141617] dark:text-[#EEF1F2]'
                     : 'bg-black/[0.04] dark:bg-[#101213] text-[#5F676B] dark:text-[#8B9498]'
                 }`}
               >
@@ -248,6 +300,8 @@ export function DictionaryTab({
             const expanded = expandedId === card.id;
             const due = isCardDue(card);
             const selected = selectedIds.has(card.id);
+            const cardDeck = (card.deck || 'Asosiy').trim() || 'Asosiy';
+            const kanjiPartCount = parseKanjiMnemonics(card.note).length;
 
             return (
               <div
@@ -291,7 +345,10 @@ export function DictionaryTab({
                         )}
                       </div>
 
-                      <div className="flex items-center gap-2 mt-1 text-[11px] text-[#5F676B] dark:text-[#8B9498]">
+                      <div className="flex items-center gap-2 mt-1 text-[11px] text-[#5F676B] dark:text-[#8B9498] flex-wrap">
+                        <span className="px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.07] font-medium">
+                          {cardDeck}
+                        </span>
                         <span>
                           {card.status === 'new'
                             ? 'Yangi'
@@ -299,12 +356,12 @@ export function DictionaryTab({
                             ? 'Takrorlash kerak'
                             : formatIntervalUz(card.interval)}
                         </span>
-                        {card.note && (
-                          <span className="truncate opacity-80">• Kanji mnem. bor</span>
+                        {kanjiPartCount > 0 && (
+                          <span className="opacity-80">
+                            • Kanji mnem. ({kanjiPartCount})
+                          </span>
                         )}
-                        {card.mnemonic && (
-                          <span className="truncate opacity-80">• Uzb mnem. bor</span>
-                        )}
+                        {card.mnemonic && <span className="opacity-80">• Uzb mnem. bor</span>}
                       </div>
                     </div>
                   </div>
@@ -375,27 +432,7 @@ export function DictionaryTab({
                       )}
                     </div>
 
-                    {card.note && (
-                      <div className="p-3 rounded-xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.05] dark:border-white/[0.07]">
-                        <span className="block text-[11px] font-semibold text-[#2F6F4E] dark:text-[#52B788] mb-0.5">
-                          Kanji mnemonic
-                        </span>
-                        <p className="text-sm text-[#141617] dark:text-[#EEF1F2] leading-relaxed">
-                          {card.note}
-                        </p>
-                      </div>
-                    )}
-
-                    {card.mnemonic && (
-                      <div className="p-3 rounded-xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.05] dark:border-white/[0.07]">
-                        <span className="block text-[11px] font-semibold text-[#C87A2B] dark:text-[#E0A458] mb-0.5">
-                          Uzb mnemonic
-                        </span>
-                        <p className="text-sm text-[#141617] dark:text-[#EEF1F2] leading-relaxed">
-                          {card.mnemonic}
-                        </p>
-                      </div>
-                    )}
+                    <MnemonicDisplay kanjiNote={card.note} uzbMnemonic={card.mnemonic} />
 
                     {!card.note && !card.mnemonic && (
                       <button
@@ -418,6 +455,7 @@ export function DictionaryTab({
       {editingCard && (
         <EditCardModal
           card={editingCard}
+          existingDecks={decks}
           onSave={(updated) => {
             onUpdateCard(updated);
             setEditingCard(null);
