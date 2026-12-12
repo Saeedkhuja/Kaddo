@@ -6,7 +6,7 @@ import {
   KanjiMnemonicPart,
   serializeKanjiMnemonics,
 } from '../lib/mnemonic';
-import { createUuid, normalizeCard } from '../lib/storage';
+import { createUuid, normalizeCard, withCardIzoh } from '../lib/storage';
 import { Card } from '../types';
 import { DeckPicker } from './DeckPicker';
 import { KanjiMnemonicEditor } from './KanjiMnemonicEditor';
@@ -42,6 +42,7 @@ export function AddWordsTab({
   const [kana, setKana] = useState('');
   const [uzbMnemonic, setUzbMnemonic] = useState('');
   const [uzbMeaning, setUzbMeaning] = useState('');
+  const [izoh, setIzoh] = useState('');
   const [addedSessionCount, setAddedSessionCount] = useState(0);
 
   const kanjiInputRef = useRef<HTMLInputElement | null>(null);
@@ -67,7 +68,10 @@ export function AddWordsTab({
         prev.filter((p) => p.kanji).map((p) => [p.kanji, p.text])
       );
       return chars.map((ch, idx) =>
-        makeEmptyPart(ch, existingByKanji.get(ch) ?? (idx === 0 && !prev[0]?.kanji ? prev[0]?.text || '' : ''))
+        makeEmptyPart(
+          ch,
+          existingByKanji.get(ch) ?? (idx === 0 && !prev[0]?.kanji ? prev[0]?.text || '' : '')
+        )
       );
     });
   };
@@ -93,14 +97,14 @@ export function AddWordsTab({
       deck: deck.trim() || 'Asosiy',
       status: 'new',
       interval: 0,
-      easeFactor: 2.5,
+      easeFactor: 1.8,
       repetitions: 0,
       lapses: 0,
       nextReview: now,
       lastReviewed: null,
       createdAt: now,
       updatedAt: now,
-      compounds: [],
+      compounds: withCardIzoh([], izoh),
     });
 
     onAddCard(newCard);
@@ -110,6 +114,7 @@ export function AddWordsTab({
     setKana('');
     setUzbMnemonic('');
     setUzbMeaning('');
+    setIzoh('');
     setAddedSessionCount((c) => c + 1);
     onNotify('success', `«${k}» (${newCard.deck}) kartasi qo‘shildi.`);
     kanjiInputRef.current?.focus();
@@ -122,12 +127,7 @@ export function AddWordsTab({
     <div className="max-w-xl mx-auto">
       <div className="app-card rounded-3xl p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3 mb-5">
-          <div>
-            <h1 className="text-lg font-bold tracking-tight">Karta qo‘shish</h1>
-            <p className="text-xs text-[#5F676B] dark:text-[#8B9498]">
-              Muhim joylarni belgilab <span className="font-semibold">Ctrl+B</span> bilan ajrating
-            </p>
-          </div>
+          <h1 className="text-lg font-bold tracking-tight">Karta qo‘shish</h1>
 
           <div className="flex items-center gap-2">
             {addedSessionCount > 0 && (
@@ -168,7 +168,7 @@ export function AddWordsTab({
             />
           </div>
 
-          {/* 2. Kanji mnemonic (per kanji part) */}
+          {/* 2. Kanji mnemonic */}
           <KanjiMnemonicEditor
             parts={kanjiParts}
             onChange={setKanjiParts}
@@ -189,7 +189,7 @@ export function AddWordsTab({
             />
           </div>
 
-          {/* 4. Uzb mnemonic (with highlight shortcut) */}
+          {/* 4. Uzb mnemonic */}
           <UzbMnemonicInput value={uzbMnemonic} onChange={setUzbMnemonic} />
 
           {/* 5. Uzb tarjima */}
@@ -205,6 +205,15 @@ export function AddWordsTab({
               className={inputClass}
             />
           </div>
+
+          {/* 6. Izoh */}
+          <UzbMnemonicInput
+            id="card-izoh"
+            label="Izoh"
+            value={izoh}
+            onChange={setIzoh}
+            placeholder="O‘xshash iboralar, so‘zning boshqa ma’nolari..."
+          />
 
           <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
             <button

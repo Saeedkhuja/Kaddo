@@ -20,6 +20,7 @@ const STUDY_CARDS_KEY = 'kotozen_study_cards_v1';
 const IDB_NAME = 'yapon_anki_db';
 const IDB_STORE = 'kv';
 const EXAMPLE_PREFIX = 'EX|';
+const IZOH_PREFIX = 'IZOH|';
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOMBSTONE_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
@@ -122,9 +123,32 @@ export function ensureUuid(id?: unknown): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${p3}-${p4}-${hex.slice(20, 32)}`;
 }
 
+export function getCardIzoh(card: Pick<Card, 'compounds'>): string {
+  if (!Array.isArray(card.compounds)) return '';
+  for (const raw of card.compounds) {
+    if (typeof raw === 'string' && raw.startsWith(IZOH_PREFIX)) {
+      return raw.slice(IZOH_PREFIX.length).trim();
+    }
+  }
+  return '';
+}
+
+export function withCardIzoh(compounds: string[] = [], izoh: string): string[] {
+  const withoutIzoh = compounds.filter(
+    (item) => typeof item === 'string' && !item.startsWith(IZOH_PREFIX)
+  );
+  const clean = izoh.trim();
+  return clean ? [...withoutIzoh, `${IZOH_PREFIX}${clean}`] : withoutIzoh;
+}
+
 export function normalizeCard(raw: Card): Card {
   const examples = getCardExamples(raw);
   const encoded = encodeExamplesToStorage(examples);
+  const rawCompounds = Array.isArray(raw.compounds) ? raw.compounds : [];
+  const preservedExtra = rawCompounds.filter(
+    (entry) => typeof entry === 'string' && !entry.startsWith(EXAMPLE_PREFIX)
+  );
+  const mergedCompounds = [...encoded, ...preservedExtra];
   const nowIso = new Date().toISOString();
   return {
     ...raw,
@@ -134,13 +158,13 @@ export function normalizeCard(raw: Card): Card {
     meaning: String(raw.meaning || '').trim(),
     mnemonic: String(raw.mnemonic || '').trim(),
     note: String(raw.note || '').trim(),
-    deck: String(raw.deck || 'Umumiy').trim() || 'Umumiy',
+    deck: String(raw.deck || 'Asosiy').trim() || 'Asosiy',
     status: raw.status === 'learning' || raw.status === 'mastered' ? raw.status : 'new',
     interval: Number.isFinite(Number(raw.interval)) ? Number(raw.interval) : 0,
     easeFactor:
       Number.isFinite(Number(raw.easeFactor)) && Number(raw.easeFactor) >= 1.3
         ? Number(raw.easeFactor)
-        : 2.5,
+        : 1.8,
     repetitions: Number.isFinite(Number(raw.repetitions)) ? Number(raw.repetitions) : 0,
     lapses: Number.isFinite(Number(raw.lapses)) ? Number(raw.lapses) : 0,
     nextReview: raw.nextReview || nowIso,
@@ -148,7 +172,7 @@ export function normalizeCard(raw: Card): Card {
     createdAt: raw.createdAt || nowIso,
     updatedAt: raw.updatedAt || nowIso,
     examples,
-    compounds: encoded.length > 0 ? encoded : Array.isArray(raw.compounds) ? raw.compounds : [],
+    compounds: mergedCompounds,
   };
 }
 

@@ -4,6 +4,8 @@ export interface KanjiMnemonicPart {
   text: string;
 }
 
+export type HighlightMarker = '==' | '@@';
+
 const KANJI_CHAR_REGEX = /[\u4E00-\u9FAF\u3400-\u4DBF]/g;
 
 /**
@@ -93,21 +95,22 @@ export function serializeKanjiMnemonics(parts: Array<{ kanji: string; text: stri
 }
 
 /**
- * Wraps or unwraps selected text with `==...==` highlight markers.
- * If nothing is selected, inserts `====` with cursor inside.
+ * Wraps, switches, or unwraps selected text with highlight markers ('==' amber or '@@' blue).
+ * With empty selection: toggles cursor out of active marker or inserts empty marker pair.
  */
 export function applyHighlightToInput(
   value: string,
   selectionStart: number,
-  selectionEnd: number
+  selectionEnd: number,
+  marker: HighlightMarker = '=='
 ): { nextValue: string; nextStart: number; nextEnd: number } {
   const start = Math.max(0, Math.min(selectionStart, value.length));
   const end = Math.max(start, Math.min(selectionEnd, value.length));
+  const otherMarker: HighlightMarker = marker === '==' ? '@@' : '==';
 
   if (start === end) {
-    // If cursor is right before closing '==' -> jump out or cancel empty markers
-    if (value.slice(start, start + 2) === '==') {
-      if (value.slice(Math.max(0, start - 2), start) === '==') {
+    if (value.slice(start, start + 2) === marker) {
+      if (value.slice(Math.max(0, start - 2), start) === marker) {
         const nextValue = `${value.slice(0, start - 2)}${value.slice(start + 2)}`;
         return {
           nextValue,
@@ -122,7 +125,7 @@ export function applyHighlightToInput(
       };
     }
 
-    const nextValue = `${value.slice(0, start)}====${value.slice(end)}`;
+    const nextValue = `${value.slice(0, start)}${marker}${marker}${value.slice(end)}`;
     return {
       nextValue,
       nextStart: start + 2,
@@ -131,8 +134,8 @@ export function applyHighlightToInput(
   }
 
   const selected = value.slice(start, end);
-  // Toggle off if selection itself is wrapped with ==...==
-  if (selected.startsWith('==') && selected.endsWith('==') && selected.length >= 4) {
+
+  if (selected.startsWith(marker) && selected.endsWith(marker) && selected.length >= 4) {
     const unwrapped = selected.slice(2, -2);
     return {
       nextValue: `${value.slice(0, start)}${unwrapped}${value.slice(end)}`,
@@ -141,8 +144,19 @@ export function applyHighlightToInput(
     };
   }
 
-  // Toggle off if immediately surrounded by == and ==
-  if (value.slice(Math.max(0, start - 2), start) === '==' && value.slice(end, end + 2) === '==') {
+  if (selected.startsWith(otherMarker) && selected.endsWith(otherMarker) && selected.length >= 4) {
+    const inner = selected.slice(2, -2);
+    return {
+      nextValue: `${value.slice(0, start)}${marker}${inner}${marker}${value.slice(end)}`,
+      nextStart: start + 2,
+      nextEnd: start + 2 + inner.length,
+    };
+  }
+
+  if (
+    value.slice(Math.max(0, start - 2), start) === marker &&
+    value.slice(end, end + 2) === marker
+  ) {
     const nextValue = `${value.slice(0, start - 2)}${selected}${value.slice(end + 2)}`;
     return {
       nextValue,
@@ -151,12 +165,45 @@ export function applyHighlightToInput(
     };
   }
 
-  const nextValue = `${value.slice(0, start)}==${selected}==${value.slice(end)}`;
+  if (
+    value.slice(Math.max(0, start - 2), start) === otherMarker &&
+    value.slice(end, end + 2) === otherMarker
+  ) {
+    const nextValue = `${value.slice(0, start - 2)}${marker}${selected}${marker}${value.slice(
+      end + 2
+    )}`;
+    return {
+      nextValue,
+      nextStart: start,
+      nextEnd: end,
+    };
+  }
+
+  const nextValue = `${value.slice(0, start)}${marker}${selected}${marker}${value.slice(end)}`;
   return {
     nextValue,
     nextStart: start + 2,
     nextEnd: end + 2,
   };
+}
+
+export function matchHighlightShortcut(e: {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+  key: string;
+}): HighlightMarker | null {
+  const key = e.key.toLowerCase();
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && !e.altKey && !e.shiftKey && key === 'b') return '==';
+  if (mod && e.shiftKey && !e.altKey && key === 'h') return '==';
+  if (e.altKey && !mod && key === 'h') return '==';
+
+  if (mod && !e.altKey && !e.shiftKey && key === 'i') return '@@';
+  if (mod && e.shiftKey && !e.altKey && key === 'u') return '@@';
+  if (e.altKey && !mod && key === 'j') return '@@';
+  return null;
 }
 
 export function isHighlightShortcut(e: {
@@ -166,12 +213,7 @@ export function isHighlightShortcut(e: {
   shiftKey: boolean;
   key: string;
 }): boolean {
-  const key = e.key.toLowerCase();
-  const mod = e.ctrlKey || e.metaKey;
-  if (mod && !e.altKey && key === 'b') return true;
-  if (mod && e.shiftKey && !e.altKey && key === 'h') return true;
-  if (e.altKey && !mod && key === 'h') return true;
-  return false;
+  return matchHighlightShortcut(e) !== null;
 }
 
 export function getUniqueDecks(cards: ReadonlyArray<{ deck?: string }>): string[] {
@@ -189,5 +231,5 @@ export function getUniqueDecks(cards: ReadonlyArray<{ deck?: string }>): string[
 }
 
 export function hasHighlightMarkers(text: string): boolean {
-  return /==[^=\n]+==/.test(text);
+  return /==[^=\n]+==|@@[^@\n]+@@/.test(text);
 }

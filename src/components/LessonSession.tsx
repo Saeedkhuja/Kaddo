@@ -9,6 +9,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { applySm2Review, formatIntervalUz } from '../lib/sm2';
+import { getCardIzoh } from '../lib/storage';
 import { Card, ReviewRating, StudyPhase, UserSettings } from '../types';
 import { MnemonicDisplay } from './MnemonicDisplay';
 
@@ -88,10 +89,11 @@ export function LessonSession({
   }, [currentCard, phase, isFlipped, settings.autoPlay, onSpeak]);
 
   const intervalPreviews = useMemo(() => {
-    if (!currentCard) return { 1: 'Qayta', 2: '1 kun', 3: '1 kun', 4: '4 kun' };
+    if (!currentCard) {
+      return { 1: 'Bugun', 3: '3 kun', 4: '7 kun' };
+    }
     return {
-      1: 'Qayta',
-      2: formatIntervalUz(applySm2Review(currentCard, 2).interval),
+      1: formatIntervalUz(applySm2Review(currentCard, 1).interval),
       3: formatIntervalUz(applySm2Review(currentCard, 3).interval),
       4: formatIntervalUz(applySm2Review(currentCard, 4).interval),
     };
@@ -183,9 +185,8 @@ export function LessonSession({
 
       if (phase === 'test' && isFlipped) {
         if (e.key === '1') handleRateTest(1);
-        if (e.key === '2') handleRateTest(2);
-        if (e.key === '3') handleRateTest(3);
-        if (e.key === '4') handleRateTest(4);
+        if (e.key === '2') handleRateTest(3);
+        if (e.key === '3' || e.key === '4') handleRateTest(4);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -274,6 +275,7 @@ export function LessonSession({
   }
 
   const cardDeck = (currentCard.deck || 'Asosiy').trim() || 'Asosiy';
+  const cardIzoh = getCardIzoh(currentCard);
 
   return (
     <div className="max-w-lg mx-auto space-y-4">
@@ -394,10 +396,11 @@ export function LessonSession({
                 </div>
               </div>
 
-              {/* Kanji mnemonic (separated rows) & Uzb mnemonic (highlighted) */}
+              {/* Kanji mnemonic (separated rows), Uzb mnemonic & Izoh */}
               <MnemonicDisplay
                 kanjiNote={currentCard.note}
                 uzbMnemonic={currentCard.mnemonic}
+                izoh={cardIzoh}
               />
             </div>
 
@@ -437,7 +440,7 @@ export function LessonSession({
           </button>
         </div>
       ) : isFlipped ? (
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-3 gap-2.5">
           {(
             [
               {
@@ -445,12 +448,6 @@ export function LessonSession({
                 label: 'Qayta',
                 hint: intervalPreviews[1],
                 cls: 'bg-[#c93b32]/12 border-[#c93b32]/30 text-[#c93b32]',
-              },
-              {
-                rating: 2 as ReviewRating,
-                label: 'Qiyin',
-                hint: intervalPreviews[2],
-                cls: 'bg-[#d48b3b]/12 border-[#d48b3b]/30 text-[#d48b3b]',
               },
               {
                 rating: 3 as ReviewRating,
@@ -470,7 +467,7 @@ export function LessonSession({
               key={btn.rating}
               type="button"
               onClick={() => handleRateTest(btn.rating)}
-              className={`py-2.5 px-2 rounded-xl border text-center transition-transform active:scale-[0.98] ${btn.cls}`}
+              className={`py-3 px-2 rounded-xl border text-center transition-transform active:scale-[0.98] ${btn.cls}`}
             >
               <div className="text-xs font-bold">{btn.label}</div>
               <div className="text-[10px] opacity-80 mt-0.5">{btn.hint}</div>

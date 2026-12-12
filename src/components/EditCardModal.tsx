@@ -6,6 +6,7 @@ import {
   parseKanjiMnemonics,
   serializeKanjiMnemonics,
 } from '../lib/mnemonic';
+import { getCardIzoh, withCardIzoh } from '../lib/storage';
 import { Card } from '../types';
 import { DeckPicker } from './DeckPicker';
 import { KanjiMnemonicEditor } from './KanjiMnemonicEditor';
@@ -44,6 +45,7 @@ export function EditCardModal({
   const [kana, setKana] = useState(card.reading);
   const [uzbMnemonic, setUzbMnemonic] = useState(card.mnemonic || '');
   const [uzbMeaning, setUzbMeaning] = useState(card.meaning);
+  const [izoh, setIzoh] = useState(() => getCardIzoh(card));
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -68,6 +70,7 @@ export function EditCardModal({
       reading: kana.trim(),
       mnemonic: uzbMnemonic.trim(),
       meaning: uzbMeaning.trim(),
+      compounds: withCardIzoh(card.compounds, izoh),
       updatedAt: new Date().toISOString(),
     });
     onNotify('success', 'Karta yangilandi.');
@@ -138,6 +141,14 @@ export function EditCardModal({
               className={inputClass}
             />
           </div>
+
+          <UzbMnemonicInput
+            id="edit-izoh"
+            label="Izoh"
+            value={izoh}
+            onChange={setIzoh}
+            placeholder="O‘xshash iboralar, so‘zning boshqa ma’nolari..."
+          />
 
           <div className="flex gap-2.5 pt-2">
             <button

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { getUniqueDecks, parseKanjiMnemonics } from '../lib/mnemonic';
 import { formatIntervalUz, isCardDue } from '../lib/sm2';
+import { getCardIzoh } from '../lib/storage';
 import { Card } from '../types';
 import { CopyButton } from './CopyButton';
 import { EditCardModal } from './EditCardModal';
@@ -83,7 +84,8 @@ export function DictionaryTab({
         card.meaning.toLowerCase().includes(q) ||
         cardDeck.toLowerCase().includes(q) ||
         (card.note && card.note.toLowerCase().includes(q)) ||
-        (card.mnemonic && card.mnemonic.toLowerCase().includes(q))
+        (card.mnemonic && card.mnemonic.toLowerCase().includes(q)) ||
+        getCardIzoh(card).toLowerCase().includes(q)
       );
     });
 
@@ -302,6 +304,7 @@ export function DictionaryTab({
             const selected = selectedIds.has(card.id);
             const cardDeck = (card.deck || 'Asosiy').trim() || 'Asosiy';
             const kanjiPartCount = parseKanjiMnemonics(card.note).length;
+            const cardIzoh = getCardIzoh(card);
 
             return (
               <div
@@ -362,6 +365,7 @@ export function DictionaryTab({
                           </span>
                         )}
                         {card.mnemonic && <span className="opacity-80">• Uzb mnem. bor</span>}
+                        {cardIzoh && <span className="opacity-80">• Izoh bor</span>}
                       </div>
                     </div>
                   </div>
@@ -432,9 +436,13 @@ export function DictionaryTab({
                       )}
                     </div>
 
-                    <MnemonicDisplay kanjiNote={card.note} uzbMnemonic={card.mnemonic} />
+                    <MnemonicDisplay
+                      kanjiNote={card.note}
+                      uzbMnemonic={card.mnemonic}
+                      izoh={cardIzoh}
+                    />
 
-                    {!card.note && !card.mnemonic && (
+                    {!card.note && !card.mnemonic && !cardIzoh && (
                       <button
                         type="button"
                         onClick={() => setEditingCard(card)}

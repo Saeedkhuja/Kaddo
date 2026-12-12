@@ -5,16 +5,18 @@ import { HighlightText } from './HighlightText';
 interface MnemonicDisplayProps {
   kanjiNote?: string;
   uzbMnemonic?: string;
+  izoh?: string;
 }
 
 /**
- * Displays Kanji mnemonic (with separated per-kanji rows) and Uzb mnemonic cleanly.
+ * Displays Kanji mnemonic (separated per-kanji rows), Uzb mnemonic, and Izoh cleanly.
  */
-export function MnemonicDisplay({ kanjiNote, uzbMnemonic }: MnemonicDisplayProps) {
+export function MnemonicDisplay({ kanjiNote, uzbMnemonic, izoh }: MnemonicDisplayProps) {
   const parts = useMemo(() => parseKanjiMnemonics(kanjiNote), [kanjiNote]);
   const cleanUzb = (uzbMnemonic || '').trim();
+  const cleanIzoh = (izoh || '').trim();
 
-  if (parts.length === 0 && !cleanUzb) return null;
+  if (parts.length === 0 && !cleanUzb && !cleanIzoh) return null;
 
   return (
     <div className="space-y-2.5">
@@ -51,6 +53,17 @@ export function MnemonicDisplay({ kanjiNote, uzbMnemonic }: MnemonicDisplayProps
           </span>
           <p className="text-sm leading-relaxed text-[#141617] dark:text-[#EEF1F2]">
             <HighlightText text={cleanUzb} />
+          </p>
+        </div>
+      )}
+
+      {cleanIzoh && (
+        <div className="p-3.5 rounded-2xl bg-[#F5F6F7] dark:bg-[#101213] border border-black/[0.06] dark:border-white/[0.07]">
+          <span className="block text-[11px] font-semibold text-[#0369A1] dark:text-[#7DD3FC] mb-1">
+            Izoh
+          </span>
+          <p className="text-sm leading-relaxed text-[#141617] dark:text-[#EEF1F2]">
+            <HighlightText text={cleanIzoh} />
           </p>
         </div>
       )}

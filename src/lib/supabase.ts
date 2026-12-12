@@ -10,9 +10,7 @@ import {
 } from '../types';
 import { GeminiClassifiedError } from './geminiErrors';
 import {
-  encodeExamplesToStorage,
   ensureUuid,
-  getCardExamples,
   isValidUuid,
   normalizeCard,
   normalizeVoice,
@@ -152,8 +150,6 @@ interface DbSettingsRow {
 
 function toDbCard(card: Card, userId: string): DbCardRow {
   const normalized = normalizeCard(card);
-  const examples = getCardExamples(normalized);
-  const serializedExamples = encodeExamplesToStorage(examples);
   return {
     id: ensureUuid(normalized.id),
     user_id: userId,
@@ -162,8 +158,8 @@ function toDbCard(card: Card, userId: string): DbCardRow {
     meaning: normalized.meaning,
     mnemonic: normalized.mnemonic,
     note: normalized.note,
-    compounds: serializedExamples.length > 0 ? serializedExamples : normalized.compounds || [],
-    deck: normalized.deck || 'Umumiy',
+    compounds: normalized.compounds || [],
+    deck: normalized.deck || 'Asosiy',
     status: normalized.status,
     interval: normalized.interval,
     ease_factor: normalized.easeFactor,

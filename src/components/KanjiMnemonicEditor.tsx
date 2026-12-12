@@ -1,12 +1,14 @@
 import { useRef } from 'react';
-import { Highlighter, Plus, X } from 'lucide-react';
+import { flushSync } from 'react-dom';
+import { Plus, X } from 'lucide-react';
 import {
   applyHighlightToInput,
   hasHighlightMarkers,
-  isHighlightShortcut,
+  HighlightMarker,
   KanjiMnemonicPart,
+  matchHighlightShortcut,
 } from '../lib/mnemonic';
-import { HighlightText } from './HighlightText';
+import { HighlightButtons, HighlightText } from './HighlightText';
 
 interface KanjiMnemonicEditorProps {
   parts: KanjiMnemonicPart[];
@@ -41,41 +43,36 @@ export function KanjiMnemonicEditor({
     onChange(parts.filter((p) => p.id !== id));
   };
 
-  const applyHighlightOnPart = (partId: string) => {
+  const applyHighlightOnPart = (partId: string, marker: HighlightMarker) => {
     const el = textareaRefs.current[partId];
     const part = parts.find((p) => p.id === partId);
     if (!part || !el) return;
 
     const start = el.selectionStart ?? part.text.length;
     const end = el.selectionEnd ?? part.text.length;
-    const { nextValue, nextStart, nextEnd } = applyHighlightToInput(part.text, start, end);
-    updateRow(partId, { text: nextValue });
-
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(nextStart, nextEnd);
+    const { nextValue, nextStart, nextEnd } = applyHighlightToInput(
+      part.text,
+      start,
+      end,
+      marker
+    );
+    flushSync(() => {
+      updateRow(partId, { text: nextValue });
     });
+    el.focus();
+    el.setSelectionRange(nextStart, nextEnd);
   };
 
-  const handleToolbarClick = () => {
+  const handleToolbarClick = (marker: HighlightMarker) => {
     const targetId = lastActiveIdRef.current || parts[0]?.id;
-    if (targetId) applyHighlightOnPart(targetId);
+    if (targetId) applyHighlightOnPart(targetId, marker);
   };
 
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
         <label className="text-xs font-semibold">Kanji mnemonic</label>
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={handleToolbarClick}
-          title="Matnni belgilab Ctrl+B bosing"
-          className="px-2 py-1 rounded-lg bg-[#E0A458]/15 hover:bg-[#E0A458]/25 text-[#9C6115] dark:text-[#F6C87B] text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
-        >
-          <Highlighter className="w-3 h-3" />
-          Ajratish (Ctrl+B)
-        </button>
+        <HighlightButtons onHighlight={handleToolbarClick} />
       </div>
 
       <div className="space-y-2">
@@ -104,9 +101,10 @@ export function KanjiMnemonicEditor({
                 }}
                 onChange={(e) => updateRow(part.id, { text: e.target.value })}
                 onKeyDown={(e) => {
-                  if (isHighlightShortcut(e)) {
+                  const marker = matchHighlightShortcut(e);
+                  if (marker) {
                     e.preventDefault();
-                    applyHighlightOnPart(part.id);
+                    applyHighlightOnPart(part.id, marker);
                   }
                 }}
                 placeholder={
@@ -130,7 +128,7 @@ export function KanjiMnemonicEditor({
             </div>
 
             {hasHighlightMarkers(part.text) && (
-              <div className="ml-16 px-2.5 py-1 rounded-lg bg-[#E0A458]/[0.08] border border-[#E0A458]/20 text-xs text-[#141617] dark:text-[#EEF1F2]">
+              <div className="ml-16 px-2.5 py-1 rounded-lg bg-black/[0.03] dark:bg-white/[0.03] border border-black/[0.06] dark:border-white/[0.07] text-xs text-[#141617] dark:text-[#EEF1F2]">
                 <HighlightText text={part.text} />
               </div>
             )}
